@@ -53,6 +53,14 @@ curl -s http://<VOICE_BIND_ADDR>:8790/health | jq
 
 The container is limited to `mem_limit: 5g` and `cpus: 6`. Port 8790 only; 8787 is kurama-jobs.
 
+**If the container won't start** with an iptables error ("can't initialize iptables table `raw`"), Docker's bridge network doesn't work on that host. That is the case on this Maritime VM. Use host networking instead, and set `VOICE_HOST` in `.env` to the address the watcher should reach (127.0.0.1 if it runs on the same machine):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.host-network.yml up -d --build
+```
+
+Every `docker compose` command below then needs the same two `-f` options.
+
 ## 4. Check transcription without Discord
 
 This plays recorded English, Hindi and code-mixed speakers through the whole pipeline inside the container, and prints the live and final transcripts, the lag and the memory peak of the container:

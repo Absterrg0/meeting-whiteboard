@@ -1,6 +1,8 @@
 # Kakashi: Discord meeting notes. Configure with .env (see .env.example), then:
 #   docker compose up -d --build
 # Port 8790 only: 8787 on hp-4 belongs to kurama-jobs.
+name: kakashi
+
 services:
   kakashi:
     build:
