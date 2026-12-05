@@ -8,6 +8,7 @@ import type { MeetingSink } from "./sink.js";
 import { readFile } from "node:fs/promises";
 import { MANIFEST } from "./sink.js";
 import { validStart, type MeetingManager } from "./manager.js";
+import { transcriptMarkdown } from "./meeting.js";
 
 /**
  * Constant-time comparison of the presented secret with the configured one. Both are hashed
@@ -108,6 +109,25 @@ export function createApi(opts: ApiOptions) {
     const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.live.doc;
     if (!path) return c.json({ error: "no such meeting" }, 404);
     return c.text(await readFile(path, "utf8").catch(() => ""), 200, { "Content-Type": "text/markdown; charset=utf-8" });
+  });
+
+  // The transcript as markdown: the final one when it exists, else the live lines so far.
+  app.get("/meetings/:id/transcript", async (c) => {
+    const id = c.req.param("id");
+    const md = { "Content-Type": "text/markdown; charset=utf-8" };
+    const m = manager.get(id);
+    if (m) {
+      const p = m.manifest.outputs.transcriptText;
+      const text = p ? await readFile(p, "utf8").catch(() => null) : null;
+      return c.text(text ?? transcriptMarkdown(m.manifest, m.lines), 200, md);
+    }
+    const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
+    const manifest = files?.get(MANIFEST);
+    if (!manifest) return c.json({ error: "no such meeting" }, 404);
+    const p = JSON.parse(manifest.toString("utf8"))?.outputs?.transcriptText;
+    const text = p ? await readFile(p, "utf8").catch(() => null) : null;
+    if (text == null) return c.json({ error: "no transcript stored for this meeting" }, 404);
+    return c.text(text, 200, md);
   });
 
   app.notFound((c) => c.json({ error: "not found" }, 404));
