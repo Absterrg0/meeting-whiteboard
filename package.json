@@ -16,7 +16,8 @@
     "recall:sim": "tsx scripts/recall-simulator.ts",
     "attendee:sim": "tsx scripts/attendee-simulator.ts",
     "voice": "tsx src/voice/main.ts",
-    "voice:demo": "tsx scripts/voice-offline-demo.ts"
+    "voice:demo": "tsx scripts/voice-offline-demo.ts",
+    "voice:build": "esbuild src/voice/main.ts scripts/voice-offline-demo.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist-voice --out-extension:.js=.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -47,6 +48,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "@xyflow/react": "^13.0.2",
     "concurrently": "^10.0.7",
+    "esbuild": "0.28.2",
     "lucide-react": "^1.78.0",
     "marked": "18.2.1",
     "mermaid": "12.3.0",

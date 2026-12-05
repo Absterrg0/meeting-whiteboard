@@ -29,6 +29,8 @@ const log: Logger = (level, msg) => {
 /** The agent for the doc, or why there is none (the service then keeps transcripts only). */
 function agentSetup(): { make: () => MeetingAgent | null; note: string | null } {
   if (env.VOICE_DOC === "off") return { make: () => null, note: "VOICE_DOC=off" };
+  // .env.example's placeholder ("sk-ant-...") is not a key.
+  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]?.endsWith("...")) delete env[k];
   const config = configFromEnv();
   const missing = [config.model, config.editorModel, config.reviewModel].map((m) => parseModel(m)).filter((m) => !hasKey(m));
   if (missing.length) return { make: () => null, note: `no API key for ${[...new Set(missing.map((m) => m.provider))].join(", ")} (set ANTHROPIC_API_KEY or choose MODEL)` };

@@ -150,6 +150,11 @@ class DiscordVoiceSource implements VoiceSource {
   private voiceStateChanged(oldS: VoiceState, newS: VoiceState) {
     if (newS.guild.id !== this.guildId || this.stopped) return;
     const me = this.gw.client.user?.id;
+    if (newS.id === me && oldS.channelId === this.channelId && newS.channelId !== this.channelId) {
+      // A moderator moved or disconnected the bot.
+      this.h?.onDisconnect(newS.channelId ? "the bot was moved to another channel" : "the bot was disconnected from the channel");
+      return;
+    }
     if (oldS.channelId !== this.channelId && newS.channelId !== this.channelId) return;
     if (newS.member && newS.channelId === this.channelId && newS.id !== me) this.h?.onSpeaker(newS.id, newS.member.displayName);
     this.h?.onPresence(this.humans());
@@ -196,6 +201,10 @@ class DiscordVoiceSource implements VoiceSource {
       if (this.stopped) return;
       if (next.status === VoiceConnectionStatus.Ready) {
         rejoins = 0;
+        return;
+      }
+      if (next.status === VoiceConnectionStatus.Destroyed) {
+        this.h?.onDisconnect("voice connection destroyed");
         return;
       }
       if (next.status !== VoiceConnectionStatus.Disconnected) return;

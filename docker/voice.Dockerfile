@@ -1,0 +1,41 @@
+# The Discord meeting service: Node (bot, API, doc agent) + Python (faster-whisper worker) in one
+# image, so one container's mem_limit and cpus cover the whole stack. See docs/discord-voice-plan.md.
+
+FROM node:22-bookworm-slim AS build
+RUN npm install -g pnpm@12.26.0
+WORKDIR /app
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# @discordjs/opus downloads a prebuilt binary; these are only needed if it has to compile.
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN pnpm install --frozen-lockfile
+COPY tsconfig.json ./
+COPY src ./src
+RUN pnpm voice:build && pnpm prune --prod
+
+FROM node:22-bookworm-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates tini \
+ && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/asr && /opt/asr/bin/pip install --no-cache-dir "faster-whisper==1.2.1" "numpy>=1.26"
+WORKDIR /app
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist-voice ./dist-voice
+COPY package.json ./
+COPY asr/meeting_asr ./asr/meeting_asr
+COPY config ./config
+RUN mkdir -p /data /models && chown node:node /data /models
+ENV NODE_ENV=production \
+    VOICE_PORT=8790 \
+    DATA_DIR=/data \
+    ASR_MODEL_DIR=/models \
+    HF_HOME=/models/hf \
+    ASR_PYTHON=/opt/asr/bin/python \
+    ASR_DIR=/app/asr \
+    ASR_VOCAB_FILE=/app/config/vocabulary.txt \
+    ASR_THREADS=6 \
+    OMP_NUM_THREADS=6 \
+    MALLOC_ARENA_MAX=2
+USER node
+EXPOSE 8790
+ENTRYPOINT ["tini", "--"]
+CMD ["node", "--max-old-space-size=768", "dist-voice/src/voice/main.mjs"]

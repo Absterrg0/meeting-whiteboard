@@ -1,0 +1,16 @@
+node_modules
+dist
+dist-voice
+out
+data
+.git
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/.venv
+**/.pytest_cache
+web
+transcripts
+expected
+final-test

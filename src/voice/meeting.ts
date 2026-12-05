@@ -133,6 +133,7 @@ export class Meeting {
   private audioSeq = 0;
   private audioBytes = new Map<string, number>();
   private periodFiles = new Set<string>();
+  private unsentAudio: string[] = [];
   private liveQueue: { seg: SpeechSegment; ref: LiveLine["audio"] }[] = [];
   private inflight = 0;
   private outChain: Promise<void> = Promise.resolve();
@@ -453,14 +454,14 @@ export class Meeting {
     const seq = this.audioSeq;
     // New utterances go to the next period's files from here on.
     this.audioSeq++;
-    const closed = [...this.periodFiles].sort();
+    // Audio files closed by this checkpoint, plus any a failed checkpoint could not send.
+    const closed = [...new Set([...this.unsentAudio, ...this.periodFiles])].sort();
     this.periodFiles.clear();
     const files: SinkFile[] = [];
     for (const f of closed) {
-      const pcm = join(this.dir, safeRelPath(f));
       for (const p of [f, f.replace(/\.pcm$/, ".jsonl")]) {
-        this.manifest.audioFiles.push(p);
-        if (this.deps.config.sinkAudio || p.endsWith(".jsonl")) files.push({ path: p, data: readFileSync(p === f ? pcm : pcm.replace(/\.pcm$/, ".jsonl")) });
+        if (!this.manifest.audioFiles.includes(p)) this.manifest.audioFiles.push(p);
+        if (this.deps.config.sinkAudio || p.endsWith(".jsonl")) files.push({ path: p, data: readFileSync(join(this.dir, safeRelPath(p))) });
       }
     }
     files.push({ path: "transcript.jsonl", data: this.lines.map((l) => JSON.stringify(l)).join("\n") + (this.lines.length ? "\n" : "") });
@@ -476,7 +477,13 @@ export class Meeting {
     const manifest = JSON.stringify(this.manifest, null, 2);
     files.push({ path: MANIFEST, data: manifest });
     writeFileSync(join(this.dir, MANIFEST), manifest);
-    await this.deps.sink.put(this.manifest.id, files, `checkpoint ${seq}: ${reason}, ${this.lines.length} lines`);
+    try {
+      await this.deps.sink.put(this.manifest.id, files, `checkpoint ${seq}: ${reason}, ${this.lines.length} lines`);
+      this.unsentAudio = [];
+    } catch (e) {
+      this.unsentAudio = closed;
+      throw e;
+    }
   }
 
   private writeManifest() {

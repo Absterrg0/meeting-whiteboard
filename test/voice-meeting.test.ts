@@ -253,6 +253,27 @@ describe("Discord meeting pipeline (offline)", () => {
     expect(m2.manifest.audioFiles.filter((f) => f.endsWith(".pcm")).sort()).toEqual([`audio/${ASHA.userId}/0001.pcm`, `audio/${RAVI.userId}/0003.pcm`]);
   });
 
+  it("audio from a checkpoint the sink refused is sent with the next one", async () => {
+    const env = setup();
+    const r = await env.manager.start(GUILD, CHANNEL, "333333333333333333");
+    if (r.kind !== "created") throw new Error(r.kind);
+    env.speak(env.sources[0]!, ASHA.userId, 1000, 1000);
+    await env.pause(1000);
+    await vi.waitFor(() => expect(r.meeting.lines).toHaveLength(1));
+    const put = env.sink.put.bind(env.sink);
+    env.sink.put = async () => {
+      throw new Error("disk full");
+    };
+    await expect(r.meeting.checkpoint("periodic")).rejects.toThrow(/disk full/);
+    env.sink.put = put;
+    await r.meeting.checkpoint("periodic");
+    const files = (await env.sink.get(r.meeting.id))!;
+    expect(files.has(`audio/${ASHA.userId}/0001.pcm`)).toBe(true);
+    expect(r.meeting.manifest.audioFiles.filter((f) => f.endsWith(".pcm"))).toEqual([`audio/${ASHA.userId}/0001.pcm`]);
+    await env.manager.stop(r.meeting.id);
+    await r.meeting.whenFinished();
+  });
+
   it("a meeting that was finalizing when the process died is finalized again on restart", async () => {
     const env = setup();
     const r = await env.manager.start(GUILD, CHANNEL, "333333333333333333");
