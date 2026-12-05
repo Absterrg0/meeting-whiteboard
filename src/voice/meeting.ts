@@ -20,6 +20,7 @@ import { MeetingSession, runHeadless } from "../session.js";
 import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
+import { emptyPublishState, newSlug, publicFiles, type MeetingPublishing, type PublishKind } from "./publish.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
 import type { AudioIndexEntry, LiveLine, MeetingManifest, MeetingOutputs, MeetingStatus } from "./types.js";
@@ -72,6 +73,8 @@ export interface MeetingDeps {
   now?: () => number;
   /** Rebuild the doc from the final transcript (default: runHeadless with a fresh agent). */
   rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime) => Promise<RebuildResult>;
+  /** Push the start page and the final notes to the meetings repo; null or absent = off. */
+  publishing?: MeetingPublishing | null;
 }
 
 /** An agent that never calls a model: the transcript is kept, the doc stays empty. */
@@ -91,6 +94,8 @@ export function newManifest(id: string, guildId: string, channelId: string, requ
   return {
     version: 1,
     id,
+    slug: newSlug(startedAt),
+    published: emptyPublishState(),
     guildId,
     channelId,
     requestedBy,
@@ -202,6 +207,7 @@ export class Meeting {
     this.onPresence(this.deps.source.humans());
     await this.checkpoint("started");
     this.log("info", `recording in channel ${this.manifest.channelId}`);
+    this.publish("started");
   }
 
   /**
@@ -219,6 +225,9 @@ export class Meeting {
       writeFileSync(target, data);
     }
     manifest.outputs = { ...outputsFor(dir), ...pickFinal(manifest.outputs) };
+    // Manifests from before publishing existed get a slug now.
+    manifest.slug ??= newSlug(new Date(manifest.startedAt));
+    manifest.published ??= emptyPublishState();
     const m = new Meeting(deps, manifest);
     m.lines = existsSync(join(dir, "transcript.jsonl")) ? jsonl<LiveLine>(readFileSync(join(dir, "transcript.jsonl"), "utf8")) : [];
     for (const f of manifest.audioFiles) if (f.endsWith(".pcm")) m.audioBytes.set(f, files.get(f)?.length ?? 0);
@@ -252,6 +261,7 @@ export class Meeting {
     this.startTimers();
     this.onPresence(this.deps.source.humans());
     await this.checkpoint("resumed");
+    if (!this.manifest.published?.startedAt) this.publish("started");
   }
 
   /** Leave the call and run the final pass. Idempotent; resolves once the bot has left. */
@@ -573,7 +583,46 @@ export class Meeting {
     } finally {
       this.session.dispose();
       await this.checkpoint(this.manifest.status === "done" ? "final outputs" : "final pass failed").catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
+      this.publish("final");
     }
+  }
+
+  // ---------- publishing ----------
+
+  /** Resolves when the last publish this meeting started has finished (tests). */
+  publishing: Promise<void> = Promise.resolve();
+
+  /**
+   * Push the start page or the final notes to the meetings repo, in the background. The result
+   * goes into manifest.published; after the final push a checkpoint saves it, so a restart
+   * does not push again.
+   */
+  private publish(kind: PublishKind): void {
+    const p = this.deps.publishing;
+    const m = this.manifest;
+    if (!p || !m.slug) return;
+    const state = (m.published ??= emptyPublishState());
+    let files: SinkFile[];
+    try {
+      files = publicFiles(kind, { manifest: m, read: (rel) => readText(join(this.dir, safeRelPath(rel))) }, p.info, new Date(this.now()));
+    } catch (e) {
+      state.lastError = `${kind}: ${(e as Error).message}`;
+      this.log("warn", `publish (${kind}) skipped: ${(e as Error).message}`);
+      return;
+    }
+    this.publishing = p.publisher.publish({ meetingId: m.id, slug: m.slug, kind, files }).then(async (r) => {
+      if (r.skipped) return;
+      if (r.ok) {
+        if (kind === "started") state.startedAt = r.at;
+        else state.finalAt = r.at;
+        state.lastError = null;
+      } else state.lastError = `${kind}: ${r.error}`;
+      if (kind === "final") await this.checkpoint("published").catch((e) => this.log("warn", `checkpoint: ${(e as Error).message}`));
+    });
+  }
+
+  shareUrl(): string | null {
+    return this.deps.publishing?.shareUrl(this.manifest.slug) ?? null;
   }
 
   /**
@@ -627,6 +676,8 @@ export class Meeting {
       resumes: m.resumes,
       final: m.final,
       outputs: m.outputs,
+      shareUrl: this.shareUrl(),
+      published: m.published ?? null,
       error: m.error,
     };
   }
@@ -636,6 +687,14 @@ function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {
   if (!o) return {};
   const { transcript, transcriptText, doc, state, events, diagram, docNote } = o;
   return { transcript, transcriptText, doc, state, events, diagram, docNote };
+}
+
+function readText(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
 }
 
 function toUtterance(l: LiveLine, idx: number): Utterance {

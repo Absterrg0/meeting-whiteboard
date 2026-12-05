@@ -117,7 +117,7 @@ interface MeetingSink {
 - `put` replaces the named files and leaves the rest. `meeting.json` is always written last, so it marks a complete checkpoint.
 - Audio files are named by checkpoint period, so a checkpoint only adds new audio files. Text files are rewritten. That maps well onto git: each checkpoint is one commit, and audio is never rewritten.
 - `LocalDirSink(root)` writes each file to a temp name and renames it. Point `SINK_DIR` at a different disk or a network mount to survive the loss of the data disk.
-- A later `GitSink(repoDir, remote)` would write into a clone of the KNOWIDEA-Tech `meetings` repo, commit per checkpoint, and push in the background with retries. It could skip audio (`SINK_AUDIO=0`) to keep the repo small; then a resumed meeting re-transcribes only the audio it has and keeps the live lines for the rest. Not built now. Nothing is pushed anywhere.
+- Checkpoints are not pushed anywhere. Publishing (`src/voice/publish.ts`, setup section 8) is separate: it pushes a meeting's public files to the meetings repo twice, at the start and when the notes are final, because each push is a Vercel deploy.
 
 Resume: on boot the manager lists the sink. A meeting with status `recording` is restored into the working directory, the session is rebuilt from its events and transcript, and the bot rejoins the channel. The meeting clock continues from wall time, so the restart shows as a gap. At most the 2 minutes since the last checkpoint are lost. A meeting with status `finalizing` runs its final pass again.
 
@@ -127,10 +127,10 @@ All routes except `/health` need `X-Meeting-Secret: <MEETING_SECRET>`. The check
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user, lastEventAt, resumedAt}, keepalive: {enabled, running, lastOkAt, lastError}}` |
+| `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user, lastEventAt, resumedAt}, keepalive: {enabled, running, lastOkAt, lastError}, publish: {enabled, remote, baseUrl, queued, running, pushes, failures, lastOkAt, lastError}}` |
 | `POST /meetings/start` | `{guildId, channelId, requestedBy}`, or `{userId, requestedBy}` with optional `guildId` (default `DISCORD_GUILD_ID`) to start in the voice channel that user is in. IDs are Discord snowflakes as strings; `requestedBy` is a user ID or display name. | `201 {id, status, channelId, channelName, ...}` for a new meeting. `404 {error, userId, guildId}` if that user is in no voice channel of the guild. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready, or the gateway is not live 30 s after a wake. |
 | `POST /meetings/:id/stop` | none | `202 {id, status: "finalizing"}`. Idempotent. `404` if unknown. |
-| `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, live: {...}}, error}`. Paths are absolute paths on the server. |
+| `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, live: {...}}, shareUrl, published: {startedAt, finalAt, lastError}, error}`. Paths are absolute paths on the server. `shareUrl` is the meeting's page on the meetings site, or null when publishing is off (setup section 8). The start answer has the same fields. |
 | `GET /meetings` | | recent meetings, same shape without the large fields |
 
 Status values: `joining`, `recording`, `finalizing`, `done`, `failed`.

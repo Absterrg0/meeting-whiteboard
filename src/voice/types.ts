@@ -44,9 +44,21 @@ export interface MeetingOutputs {
   docNote: string | null;
 }
 
+/** The two pushes to the meetings repo (src/voice/publish.ts). */
+export interface PublishState {
+  /** When the "recording in progress" page was pushed. */
+  startedAt: string | null;
+  /** When the final notes were pushed. */
+  finalAt: string | null;
+  lastError: string | null;
+}
+
 export interface MeetingManifest {
   version: 1;
   id: string;
+  /** The page's path in the meetings site: /m/<slug>/. Date plus 24 random characters. Absent in older manifests. */
+  slug?: string;
+  published?: PublishState;
   guildId: string;
   channelId: string;
   /** The voice channel's name when the meeting started (absent in older manifests). */

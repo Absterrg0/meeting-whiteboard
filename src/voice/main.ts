@@ -17,6 +17,7 @@ import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
 import { DEFAULT_MEETING_CONFIG, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
+import { Publisher, shareUrl, type MeetingPublishing } from "./publish.js";
 import { LocalDirSink } from "./sink.js";
 
 const env = process.env;
@@ -27,6 +28,33 @@ const log: Logger = (level, msg) => {
   if (level === "error") console.error(line);
   else console.log(line);
 };
+
+/**
+ * Publishing to the meetings repo (src/voice/publish.ts), on when PUBLISH_GIT_REMOTE is set.
+ * The remote is an SSH URL; the deploy key is reached through PUBLISH_SSH_CONFIG in Docker, or
+ * the user's own ssh config outside it.
+ */
+function publishingSetup(dataDir: string, docModel: string | null): { publishing: MeetingPublishing | null; publisher: Publisher | null; baseUrl: string | null } {
+  const remote = env.PUBLISH_GIT_REMOTE?.trim();
+  const baseUrl = env.PUBLIC_MEETINGS_BASE_URL?.trim().replace(/\/+$/, "") || null;
+  if (!remote) return { publishing: null, publisher: null, baseUrl };
+  const sshConfig = env.PUBLISH_SSH_CONFIG?.trim();
+  const publisher = new Publisher({
+    remote,
+    branch: env.PUBLISH_GIT_BRANCH?.trim() || "main",
+    repoDir: resolve(env.PUBLISH_REPO_DIR ?? resolve(dataDir, "publish", "meetings")),
+    siteDir: resolve(env.PUBLISH_SITE_DIR ?? "dist-share/kit"),
+    baseUrl,
+    author: { name: env.PUBLISH_GIT_NAME?.trim() || "Kakashi", email: env.PUBLISH_GIT_EMAIL?.trim() || "kakashi@meeting-notes.invalid" },
+    sshCommand: sshConfig ? `ssh -F ${sshConfig}` : null,
+    log,
+  });
+  return {
+    publisher,
+    baseUrl,
+    publishing: { publisher, shareUrl: (slug) => shareUrl(baseUrl, slug), info: { docModel, asrModel: env.ASR_MODEL?.trim() || "large-v3-turbo" } },
+  };
+}
 
 /** The agent for the doc, or why there is none (the service then keeps transcripts only). */
 function agentSetup(): { make: () => MeetingAgent | null; note: string | null } {
@@ -85,6 +113,9 @@ async function main() {
   const agent = agentSetup();
   if (agent.note) log("warn", `doc agent off: ${agent.note}. Transcripts are still recorded.`);
   const sink = new LocalDirSink(sinkDir);
+  const pub = publishingSetup(dataDir, agent.note ? null : configFromEnv().model);
+  if (pub.publisher) log("info", `publishing on: start page and final notes go to ${env.PUBLISH_GIT_REMOTE?.trim()}${pub.baseUrl ? "" : " (PUBLIC_MEETINGS_BASE_URL is not set: no share links)"}`);
+  else log("info", "publishing off (PUBLISH_GIT_REMOTE not set)");
   // KEEPALIVE_URL holds a token: never log it.
   const keepalive = new KeepAlive({ url: env.KEEPALIVE_URL, busy: () => manager.busy(), log });
   if (keepalive.enabled) log("info", "keepalive on: pings its own /health every 60 s while a meeting is active or finalizing");
@@ -107,6 +138,7 @@ async function main() {
     findUserChannel: gateway ? (guildId, userId) => gateway.userVoiceChannel(guildId, userId) : undefined,
     channelName: (guildId, channelId) => gateway?.channelName(guildId, channelId) ?? null,
     onActivity: () => keepalive.kick(),
+    publishing: pub.publishing,
     log,
     maxConcurrent: num("MAX_CONCURRENT_MEETINGS", 2),
     config: {
@@ -158,6 +190,7 @@ async function main() {
         doc: agent.note ? { enabled: false, note: agent.note } : { enabled: true, model: configFromEnv().model },
         meetings: manager.active().map((m) => ({ id: m.id, status: m.status })),
         sink: { kind: sink.kind, location: sink.location },
+        publish: pub.publisher ? pub.publisher.status() : { enabled: false, note: "PUBLISH_GIT_REMOTE is not set" },
         rssMb: Math.round(process.memoryUsage().rss / 2 ** 20),
       };
     },
@@ -173,6 +206,8 @@ async function main() {
     while (ready() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 2000));
     const resumed = await manager.resumeAll();
     if (resumed.length) log("info", `resumed ${resumed.length} meeting(s): ${resumed.join(", ")}`);
+    const republished = await manager.republishPending().catch((e: Error) => (log("warn", `republish: ${e.message}`), []));
+    if (republished.length) log("info", `pushing the final notes of ${republished.length} meeting(s) that were not published yet`);
   })();
 
   let closing = false;
@@ -183,6 +218,8 @@ async function main() {
     server.close();
     keepalive.stop();
     await manager.shutdown();
+    // A push in flight gets a few seconds; anything unfinished is pushed again after the restart.
+    if (pub.publisher) await Promise.race([pub.publisher.idle(), new Promise((r) => setTimeout(r, 10_000))]);
     await gateway?.destroy().catch(() => {});
     await supervisor?.stop();
     process.exit(0);

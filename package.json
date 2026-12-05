@@ -17,6 +17,8 @@
     "attendee:sim": "tsx scripts/attendee-simulator.ts",
     "voice": "tsx src/voice/main.ts",
     "voice:demo": "tsx scripts/voice-offline-demo.ts",
+    "share:build": "vite build --config web/vite.share.config.ts && tsx scripts/build-share-kit.ts",
+    "publish:fixture": "tsx scripts/publish-fixture.ts",
     "voice:build": "esbuild src/voice/main.ts scripts/voice-offline-demo.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outdir=dist-voice --out-extension:.js=.mjs"
   },
   "engines": {

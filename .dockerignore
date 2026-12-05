@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-voice
+dist-share
 out
 data
 .git
@@ -10,7 +11,6 @@ data
 **/__pycache__
 **/.venv
 **/.pytest_cache
-web
 transcripts
 expected
 final-test

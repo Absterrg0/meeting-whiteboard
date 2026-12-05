@@ -8,7 +8,8 @@ import { join } from "node:path";
 import type { AgentRuntime } from "../agent/index.js";
 import type { AsrApi } from "./asrClient.js";
 import { Meeting, newManifest, type Logger, type MeetingConfig, type MeetingDeps } from "./meeting.js";
-import type { MeetingSink } from "./sink.js";
+import { emptyPublishState, publicFiles, type MeetingPublishing } from "./publish.js";
+import { MANIFEST, type MeetingSink } from "./sink.js";
 import type { UserChannel } from "./policy.js";
 import type { MeetingManifest } from "./types.js";
 import type { VoiceSourceFactory } from "./source.js";
@@ -34,6 +35,8 @@ export interface ManagerDeps {
   channelName?: (guildId: string, channelId: string) => string | null;
   /** Called when a meeting is created or resumed (starts the keepalive). */
   onActivity?: () => void;
+  /** Publishing to the meetings repo; null or absent = off. */
+  publishing?: MeetingPublishing | null;
 }
 
 export type StartResult =
@@ -92,7 +95,24 @@ export class MeetingManager {
 
   private meetingDeps(guildId: string, channelId: string): MeetingDeps {
     const d = this.deps;
-    return { meetingsDir: d.meetingsDir, sink: d.sink, asr: d.asr, source: d.sources(guildId, channelId), agent: d.agent, agentNote: d.agentNote, config: d.config, log: d.log, now: d.now, rebuildDoc: d.rebuildDoc };
+    return {
+      meetingsDir: d.meetingsDir,
+      sink: d.sink,
+      asr: d.asr,
+      source: d.sources(guildId, channelId),
+      agent: d.agent,
+      agentNote: d.agentNote,
+      config: d.config,
+      log: d.log,
+      now: d.now,
+      rebuildDoc: d.rebuildDoc,
+      publishing: d.publishing,
+    };
+  }
+
+  /** The meeting's public page, or null when publishing or PUBLIC_MEETINGS_BASE_URL is off. */
+  shareUrl(slug: string | undefined | null): string | null {
+    return this.deps.publishing?.shareUrl(slug) ?? null;
   }
 
   get(id: string): Meeting | undefined {
@@ -176,6 +196,35 @@ export class MeetingManager {
       }
     }
     return resumed;
+  }
+
+  /**
+   * On boot, after resumeAll: finished meetings whose final notes were never pushed (the service
+   * stopped before the push went through) are pushed from their checkpoint. Only meetings that
+   * ended within `maxAgeDays`, so turning publishing on does not publish old meetings.
+   */
+  async republishPending(maxAgeDays = 7): Promise<string[]> {
+    const p = this.deps.publishing;
+    if (!p) return [];
+    const now = this.deps.now?.() ?? Date.now();
+    const out: string[] = [];
+    for (const { id, manifest } of await this.deps.sink.list()) {
+      if (this.meetings.has(id)) continue;
+      if (manifest.status !== "done" && manifest.status !== "failed") continue;
+      if (!manifest.slug || manifest.published?.finalAt) continue;
+      if (!manifest.endedAt || now - Date.parse(manifest.endedAt) > maxAgeDays * 86_400_000) continue;
+      const files = await this.deps.sink.get(id).catch(() => null);
+      if (!files) continue;
+      const read = (rel: string) => files.get(rel)?.toString("utf8") ?? null;
+      const job = { meetingId: id, slug: manifest.slug, kind: "final" as const, files: publicFiles("final", { manifest, read }, p.info, new Date(now)) };
+      out.push(id);
+      void p.publisher.publish(job).then(async (r) => {
+        if (r.skipped) return;
+        manifest.published = { ...(manifest.published ?? emptyPublishState()), ...(r.ok ? { finalAt: r.at, lastError: null } : { lastError: `final: ${r.error}` }) };
+        await this.deps.sink.put(id, [{ path: MANIFEST, data: JSON.stringify(manifest, null, 2) }], "published").catch((e: Error) => this.deps.log("warn", `[${id}] saving the publish state: ${e.message}`));
+      });
+    }
+    return out;
   }
 
   /** Recent meetings from the sink plus the ones in memory. */

@@ -21,6 +21,9 @@ services:
     volumes:
       - voice-data:/data
       - voice-models:/models
+      # Publishing (PUBLISH_GIT_REMOTE): the meetings repo's deploy key, read-only. Set PUBLISH_SSH_KEY in
+      # .env to its host path; unset mounts /dev/null. ssh config and GitHub's host keys are in the image.
+      - ${PUBLISH_SSH_KEY:-/dev/null}:/run/publish-ssh/key:ro
     # The whole stack (bot, API, transcription) under 5 GB and 6 CPUs.
     mem_limit: 5g
     memswap_limit: 5g

@@ -134,6 +134,31 @@ These parts are untested because they need a real bot token and a call:
 4. Everyone leaves: 2 minutes later the bot leaves and the status goes to `finalizing`, then `done`.
 5. `docker compose restart kakashi` during a call: the meeting resumes (`resumes: 1`) and the bot rejoins.
 
-## Later: a git sink
+## 8. Publishing the notes to the meetings site
 
-Checkpoints go to a local directory now (`SINK_DIR`). `src/voice/sink.ts` describes the interface a git sink needs: write the files into a clone of a KNOWIDEA-Tech `meetings` repo, commit once per checkpoint, push in the background with retries. Consider `SINK_AUDIO=0` there, or compress the audio first. Nothing pushes anywhere today.
+With `PUBLISH_GIT_REMOTE` set, the service pushes each meeting to a private GitHub repo, and Vercel deploys that repo as a static site. Every push is a Vercel deploy (Hobby allows about 100 a day), so there are two pushes per meeting: a "recording in progress" page when recording starts, and the final notes when the final pass is done. Checkpoints stay local (`SINK_DIR`).
+
+Each meeting gets a slug: the date plus 24 random characters, for example `2026-12-05-u30pjqalhtzslefivdog544f`. Its page is `<PUBLIC_MEETINGS_BASE_URL>/m/<slug>/`. The production URL is public, so the link is the only protection. The root page lists nothing.
+
+`.env`:
+
+```bash
+PUBLISH_GIT_REMOTE=git@github-meetings:<owner>/meetings.git
+PUBLISH_SSH_KEY=/home/user/.ssh/meetings_deploy     # host path; mounted read-only at /run/publish-ssh/key
+PUBLIC_MEETINGS_BASE_URL=https://<project>.vercel.app
+# PUBLISH_GIT_NAME / PUBLISH_GIT_EMAIL: the commit author (default Kakashi <kakashi@meeting-notes.invalid>)
+```
+
+How the container pushes: the image has git, openssh-client, an ssh config (`docker/publish-ssh.conf`) and GitHub's host keys (`docker/github_known_hosts`, fingerprints checked against GitHub's published ones). Compose mounts only the deploy key, read-only. The key has write access to the meetings repo and nothing else. The service keeps its clone at `/data/publish/meetings` on the data volume.
+
+What a meeting's directory holds: `meta.json` (title, channel name, start and end, speakers' display names, duration, models), `doc.md`, `state.json`, `events.json` (without the raw operation inputs), `diagram.mmd`, `transcript.json` and `transcript.md`. Never audio, Discord IDs, tokens or server paths; an ID or a path that shows up in what people said is replaced with `[id]` or `[path]`.
+
+Each push runs in the background, one at a time: fetch, reset to `origin/main`, write `meetings/<slug>/` and the site kit, commit, `pull --rebase`, push. A failed attempt is retried after 2 s, 10 s, 30 s, 2 min, 5 min and 10 min; then the error goes into the meeting's `published.lastError`. A recording never waits for a push. After a restart, finished meetings of the last 7 days whose final notes were not pushed are pushed again.
+
+`GET /meetings/:id` and the start answer have `shareUrl` (null without `PUBLIC_MEETINGS_BASE_URL`) and `published: {startedAt, finalAt, lastError}`. `/health` has `publish: {enabled, remote, branch, baseUrl, siteKit, queued, running, pushes, failures, lastOkAt, lastError}`.
+
+The site: `share/` in this repo is the site kit. `pnpm share:build` bundles the viewer (`web/src/share`, the whiteboard's own Doc and Diagram components, read-only) and assembles `dist-share/kit/`. The publisher copies the kit into the meetings repo on each push, in the same commit, so a new image updates the site with the next meeting. In the meetings repo, `npm run build` runs `site/build.mjs`, which has no dependencies and writes `dist/`.
+
+Vercel project settings: Framework Preset "Other", Root Directory empty (the repo root), Build Command `npm run build`, Output Directory `dist`, Install Command `npm install`, Node.js 22.x. `vercel.json` in the repo sets the same, plus `cleanUrls`, `trailingSlash` and the `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer` headers.
+
+To try it without a call: `pnpm share:build && pnpm publish:fixture -- --remote <remote> --clone /tmp/meetings-clone` pushes a fixture meeting titled "Test meeting, safe to delete". To remove a meeting, delete `meetings/<slug>/` in the repo and push.

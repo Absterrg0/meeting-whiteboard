@@ -98,7 +98,8 @@ export function createApi(opts: ApiOptions) {
     const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
     const manifest = files?.get(MANIFEST);
     if (!manifest) return c.json({ error: "no such meeting" }, 404);
-    return c.json(JSON.parse(manifest.toString("utf8")));
+    const parsed = JSON.parse(manifest.toString("utf8")) as { slug?: string; published?: unknown };
+    return c.json({ ...parsed, shareUrl: manager.shareUrl(parsed.slug), published: parsed.published ?? null });
   });
 
   app.get("/meetings", async (c) => c.json({ meetings: await manager.list() }));
