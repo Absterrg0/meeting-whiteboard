@@ -1,0 +1,24 @@
+# Team vocabulary for local transcription (asr/meeting_asr/vocab.py).
+#
+# "prompt:" lines become Whisper's initial prompt. Write it the way the calls sound: Hindi in
+# Devanagari with English terms in Latin script. That style is what Whisper copies, so a
+# code-mixed prompt keeps English terms in Latin script instead of transliterating them.
+# Every other line is one term (a name, product or jargon). Terms are passed as hotwords.
+# The text Whisper sees is capped (about 400 characters of prompt, 300 of terms).
+
+prompt: KNOWIDEA team call. आज हम Kurama bot, deploy pipeline और Discord voice के बारे में बात करेंगे।
+
+KNOWIDEA
+Kurama
+kurama-scribe
+kurama-jobs
+Discord
+meeting-whiteboard
+faster-whisper
+Whisper
+GitHub
+pull request
+Docker Compose
+TypeScript
+Node.js
+API

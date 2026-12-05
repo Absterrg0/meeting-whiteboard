@@ -1,0 +1,162 @@
+# Discord voice notes: plan
+
+Goal: meeting-whiteboard takes notes on KNOWIDEA's Discord voice calls. Transcription runs locally. The service runs on hp-4, and Kurama's watcher starts it.
+
+This plan covers the architecture, the modules added or changed, the API contract, and the risks. Measured speed and memory are in [asr-benchmark.md](asr-benchmark.md).
+
+## Flow
+
+1. Kurama's watcher, on another always-on machine, sees two or more people in a voice channel for 30 seconds. It posts a consent notice in the text channel and calls `POST /meetings/start {guildId, channelId, requestedBy}`.
+2. The service logs in as `kurama-scribe`, a separate Discord application. It joins the channel muted but not deafened. It receives each speaker's Opus stream separately, keyed by Discord user ID.
+3. Each stream is decoded, resampled to 16 kHz mono and cut into utterances at pauses. Each utterance goes to the local ASR worker. The text comes back as a line `{speaker: display name, userId, t, text}`. The line goes into the existing `MeetingSession`, so the scribe, editor and reducer build the doc live.
+4. Every 2 minutes the service writes a checkpoint to a sink: the transcript, the event log, the state, the rendered doc, and the audio captured since the last checkpoint.
+5. The meeting ends when the channel has had no humans for 2 minutes, or on `POST /meetings/:id/stop`. The bot leaves. The ASR worker re-transcribes every speaker's full audio with the final-pass settings. The service rebuilds the doc from that transcript with a headless run of the same agent, and writes the outputs.
+6. If the service restarts during a meeting, it finds the unfinished meeting in the sink, restores it from the last checkpoint, rejoins the channel and carries on. A meeting that was finalizing is finalized again.
+
+## Architecture
+
+```
+                         hp-4: one container (mem_limit 5g, cpus 6)
+ watcher (other machine)  ┌─────────────────────────────────────────────────────────────────┐
+ POST /meetings/start ───▶│ Node: meeting service (src/voice/), port 8790                    │
+ X-Meeting-Secret         │   API (Hono) ── MeetingManager ── Meeting (one per call)         │
+                          │                                   │                              │
+ Discord voice (DAVE) ───▶│   DiscordVoiceSource ── per-user Opus ── decode ── 48k→16k ──┐   │
+ kurama-scribe bot        │   (@discordjs/voice 0.19.2)                                  │   │
+                          │   Segmenter (per speaker): utterances at 0.8 s pauses ◀───────┘   │
+                          │     │ audio appended to audio/<userId>/<seq>.pcm                  │
+                          │     ▼                                                             │
+                          │   AsrClient ──HTTP 127.0.0.1:8791──▶ Python ASR worker (child)    │
+                          │     │                                 one faster-whisper model,   │
+                          │     │                                 one queue: live first,      │
+                          │     │                                 final-pass chunks after     │
+                          │     ▼                                 Silero VAD before Whisper   │
+                          │   MeetingSession (existing) ── scribe / editor / reducer          │
+                          │     │                                                             │
+                          │   Checkpointer every 2 min ──▶ MeetingSink (LocalDirSink now,     │
+                          │                                 GitSink later)                    │
+                          │   Finalizer: final ASR job ── runHeadless() ── final/ outputs     │
+                          └─────────────────────────────────────────────────────────────────┘
+                            volumes: /data (meetings, checkpoints), /models (Whisper weights)
+```
+
+Why one container with two processes: the memory and CPU limits apply to the whole stack. With one container, `mem_limit: 5g` and `cpus: 6` cover the bot, the ASR and the server together, which is exactly the constraint. Node spawns the Python worker and restarts it if it dies. Python is needed because faster-whisper and Silero VAD are Python libraries. Node is needed because the existing session, scribe, editor and reducer are TypeScript, and because the only voice library with working DAVE receive is in Node (next section).
+
+### Discord voice library under DAVE
+
+Discord requires DAVE end-to-end encryption on non-stage voice calls since early March 2026 ([Discord support article](https://support.discord.com/hc/de/articles/38749827197591-A-V-E2EE-Enforcement-for-Non-Stage-Voice-Calls), [Discord blog](https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted)). A bot that offers DAVE version 0 is rejected with close code 4017.
+
+| Library | DAVE receive | Source |
+|---|---|---|
+| **`@discordjs/voice` 0.19.2** (npm `latest`, 2026-03-17) | Yes. DAVE send and receive arrived in 0.19.0 ([PR #10921](https://github.com/discordjs/discord.js/pull/10921)). Since 0.19.1 `@snazzah/davey` is a normal dependency ([PR #11385](https://github.com/discordjs/discord.js/pull/11385)). 0.19.2 drops non-Opus packets and strips RTP padding before DAVE decrypt ([PR #11449](https://github.com/discordjs/discord.js/pull/11449)). | [CHANGELOG](https://github.com/discordjs/discord.js/blob/main/packages/voice/CHANGELOG.md) |
+| `@discordjs/voice` `1.0.0-dev` builds | Yes, plus fixes not yet in a stable release: recovery after a failed transition 0 ([issue #11653](https://github.com/discordjs/discord.js/issues/11653), [PR #11676](https://github.com/discordjs/discord.js/pull/11676)). Breaking API change, Node 24.17+. | same |
+| discord.py 2.7 | DAVE for sending only. No receive API. | [whats_new](https://github.com/Rapptz/discord.py/blob/master/docs/whats_new.rst) |
+| discord-ext-voice-recv | No. Released before DAVE; issues #53 and #61 report corrupted Opus. | [repo](https://github.com/imayhaveborkedit/discord-ext-voice-recv) |
+| py-cord 2.8.1 | Partial. The changelog claims DAVE for sending. The receive code calls `dave.decrypt`, but a maintainer calls it "not in a stable working state". | [reader.py](https://github.com/Pycord-Development/pycord/blob/v2.8.1/discord/voice/receive/reader.py) |
+
+What the 0.19.2 package does, read from its published `dist/index.js` (checked in `node_modules` after install, see the test `test/voice-dave-lib.test.ts`):
+
+- `VoiceReceiver.parsePacket` decrypts the transport layer first, then calls `daveSession.decrypt(packet, userId)` per user.
+- Transport encryption uses Node's built-in `aes-256-gcm`, so no sodium package is needed.
+- Identify sends `max_dave_protocol_version` from davey (protocol version 1).
+
+Decision: `@discordjs/voice@0.19.2`, `@snazzah/davey` (pulled in by it), `@discordjs/opus` for decoding, `discord.js` 14 for the gateway, Node 22.12 or newer. The bot joins with `selfDeaf: false` (the default is deafened, which receives nothing). A known 0.19.2 problem: when decryption keeps failing, the library destroys that user's stream. The source handles this by subscribing again on that user's next "speaking" event, and counts the drops in the meeting status. If drops are frequent in the first real test, the fallback is a pinned `1.0.0-dev` build.
+
+## Modules
+
+New code is under `src/voice/` (Node) and `asr/` (Python). The existing session, agent, reducer and renderers are reused unchanged, except one small addition to `MeetingSession` for resume.
+
+| Module | What it does |
+|---|---|
+| `asr/meeting_asr/engine.py` | One faster-whisper model. Silero VAD before Whisper. Each window is encoded once and that encoding is used for language detection and decoding. Short utterances are encoded at their own length instead of a padded 30 s window. Language detection is restricted to en and hi. |
+| `asr/meeting_asr/presets.py` | The live and final settings, shared with the benchmark. |
+| `asr/meeting_asr/vocab.py` | Reads `config/vocabulary.txt`: an initial prompt and a list of terms passed as hotwords. |
+| `asr/meeting_asr/jobs.py` | One worker thread, one priority queue. Live utterances go first. The final pass is split into chunks, so live work for another meeting can run in between. |
+| `asr/meeting_asr/server.py` | HTTP on 127.0.0.1 inside the container: `POST /v1/utterance`, `POST /v1/jobs`, `GET /v1/jobs/:id`, `GET /health`. |
+| `src/voice/audio.ts` | 48 kHz stereo to 16 kHz mono (low-pass FIR, then decimate by 3), PCM helpers. |
+| `src/voice/segmenter.ts` | Per speaker: joins 20 ms frames into utterances. An utterance ends after 0.8 s without packets, or at 20 s at the next short pause (hard cut at 28 s). Gaps inside an utterance are filled with silence. |
+| `src/voice/source.ts` | The `VoiceSource` interface: per-user audio frames plus presence (how many humans are in the channel). Tests use a fake source. |
+| `src/voice/discord.ts` | `DiscordVoiceSource`: discord.js gateway, `@discordjs/voice` join and receive, Opus decode, display names from voice states, presence from voice state updates. Ignores bots and `IGNORE_USER_IDS`. |
+| `src/voice/asrClient.ts` | HTTP client for the worker, and the supervisor that spawns and restarts it. |
+| `src/voice/sink.ts` | The `MeetingSink` interface and `LocalDirSink`. |
+| `src/voice/meeting.ts` | One call: source, segmenters, audio store, live ASR, the `MeetingSession`, checkpoints, the empty-channel timer, stop, finalize, resume. |
+| `src/voice/manager.ts` | All meetings: start (one per guild), stop, status, resume on boot. |
+| `src/voice/api.ts` | The HTTP API and the secret check. |
+| `src/voice/main.ts` | Entry point: config from env, worker, Discord login, API on 8790. |
+| `src/session.ts` (changed) | `restoreLive()` loads a checkpoint (events, transcript, processed count) and restarts the live clock at the right meeting time. |
+| `docker/`, `docker-compose.yml` | One image with Node 22 and Python 3.12. Volumes for `/data` and `/models`. |
+
+## Storage and checkpoints
+
+Working directory per meeting, `DATA_DIR/meetings/<id>/`:
+
+```
+meeting.json            manifest: ids, status, speakers, clock, checkpoint seq, outputs, error
+transcript.jsonl        live lines {t, userId, speaker, text, language}
+events.jsonl            the session's event log (the state is a fold over it)
+state.json, design-doc.md
+audio/<userId>/<seq>.pcm    16 kHz mono s16le, speech only, one file per checkpoint period
+audio/<userId>/<seq>.jsonl  index: {start (meeting s), offset, bytes} per utterance
+final/                  transcript.jsonl, transcript.md, design-doc.md, state.json, events.jsonl, diagram.mmd
+```
+
+The sink interface:
+
+```ts
+interface MeetingSink {
+  readonly kind: string;                                    // "local", later "git"
+  put(meetingId: string, files: SinkFile[], message: string): Promise<void>;
+  get(meetingId: string): Promise<Map<string, Buffer> | null>;
+  list(): Promise<{ id: string; manifest: MeetingManifest }[]>;
+}
+```
+
+- `put` replaces the named files and leaves the rest. `meeting.json` is always written last, so it marks a complete checkpoint.
+- Audio files are named by checkpoint period, so a checkpoint only adds new audio files. Text files are rewritten. That maps well onto git: each checkpoint is one commit, and audio is never rewritten.
+- `LocalDirSink(root)` writes each file to a temp name and renames it. Point `SINK_DIR` at a different disk or a network mount to survive the loss of the data disk.
+- A later `GitSink(repoDir, remote)` would write into a clone of the KNOWIDEA-Tech `meetings` repo, commit per checkpoint, and push in the background with retries. It could skip audio (`SINK_AUDIO=0`) to keep the repo small; then a resumed meeting re-transcribes only the audio it has and keeps the live lines for the rest. Not built now. Nothing is pushed anywhere.
+
+Resume: on boot the manager lists the sink. A meeting with status `recording` is restored into the working directory, the session is rebuilt from its events and transcript, and the bot rejoins the channel. The meeting clock continues from wall time, so the restart shows as a gap. At most the 2 minutes since the last checkpoint are lost. A meeting with status `finalizing` runs its final pass again.
+
+## API contract
+
+All routes except `/health` need `X-Meeting-Secret: <MEETING_SECRET>`. The check hashes both values with SHA-256 and compares with `crypto.timingSafeEqual`, so neither the content nor the length leaks through timing. If `MEETING_SECRET` is not set, those routes answer 503: the service fails closed.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user}}` |
+| `POST /meetings/start` | `{guildId, channelId, requestedBy}` (Discord snowflakes as strings) | `201 {id, status}` for a new meeting. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `400` on a bad body. `503` if Discord or the ASR worker is not ready. |
+| `POST /meetings/:id/stop` | none | `202 {id, status: "finalizing"}`. Idempotent. `404` if unknown. |
+| `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, live: {...}}, error}`. Paths are absolute paths on the server. |
+| `GET /meetings` | | recent meetings, same shape without the large fields |
+
+Status values: `joining`, `recording`, `finalizing`, `done`, `failed`.
+
+## Transcription settings
+
+Defaults, all configurable in `.env`:
+
+- Model `large-v3-turbo` through faster-whisper, `compute_type=int8`, `cpu_threads=6`, one instance.
+- Live: greedy decoding, one temperature fallback, encoder window cut to the utterance length plus 3 s.
+- Final: beam 5, the full temperature fallback, each speaker's speech joined into chunks of up to 28 s, each chunk prompted with the previous chunk's text.
+- Silero VAD before Whisper in both modes. Utterances with less than 0.3 s of speech are dropped.
+- Language detection restricted to English and Hindi (`ASR_LANGUAGES=en,hi`).
+- `config/vocabulary.txt`: an initial prompt written in the calls' code-mixed style, and terms passed as hotwords.
+
+The benchmark decides whether turbo can do the live pass in real time on 6 threads. See [asr-benchmark.md](asr-benchmark.md) for the numbers and the recommendation.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| DAVE receive in 0.19.2 is not officially supported by Discord, and has a known recovery bug. | Resubscribe on each speaking start. Count drops and show them in the status. Fallback: pin a `1.0.0-dev` build. Needs a real call to verify. |
+| Turbo on 6 CPU threads is slower than real time for live use (each 30 s encoder window costs about 12 s on this CPU). | Encode each utterance at its own length. Live first in the queue. The final pass fixes anything the live pass missed or delayed. The benchmark has the alternatives. |
+| Hindi is detected as Urdu and written in Perso-Arabic script. | Detection limited to en and hi. |
+| Code-mixed speech: English terms come out transliterated into Devanagari, or Hindi comes out translated. | The vocabulary prompt in the code-mixed style. Measured in the benchmark. |
+| The LLM is not available on this machine (no API key). | Without a key the service still records, transcribes, checkpoints and writes the final transcript. The doc fields in the status say why they are missing. |
+| Two people with the same display name. | The label gets the last 4 digits of the user ID. Lines always keep the user ID. |
+| People who did not consent. | The watcher posts a notice. `IGNORE_USER_IDS` drops a user's audio before it is decoded. Bots are ignored. |
+| Port 8790 is reachable from the network. | The shared secret on every route but `/health`. Run it on a private network (for example Tailscale) or behind TLS; the secret travels in a header. |
+| Disk: speech-only audio is about 115 MB per speaker-hour (16 kHz s16le). | Fine for local disk. For a git sink, skip audio or compress it to Opus first. |
+| A machine dies during finalize. | The manifest says `finalizing`; on restart the final pass runs again from the stored audio. |
+| Memory creep over a long call. | Audio goes to disk, not memory. Node heap capped. The container limit is a hard stop; measured peak is in the benchmark. |
