@@ -105,7 +105,8 @@ def clean_segments(segs: List[Tuple[float, float, str]], duration: float) -> Lis
     """
     out: List[Tuple[float, float, str]] = []
     for s0, s1, text in segs:
-        if s0 >= duration - 0.2:
+        text = collapse_repeats(text)
+        if s0 >= duration - 0.2 or not text:
             continue
         if out and text.strip(" ,.।") == out[-1][2].strip(" ,.।"):
             continue
@@ -119,8 +120,12 @@ def locate(spans: List[Span], t: float) -> Span:
     return spans[max(0, i)]
 
 
-def split_by_timestamps(tokens: List[int], timestamp_begin: int, eot: int, decode: Callable[[List[int]], str], duration: float) -> List[Tuple[float, float, str]]:
-    """Whisper's "<|0.00|> text <|2.40|><|2.40|> more <|5.00|>" output as (start, end, text)."""
+def split_by_timestamps(tokens: List[int], timestamp_begin: int, eot: int, decode: Callable[[List[int]], str], duration: float) -> Tuple[List[Tuple[float, float, str]], bool]:
+    """
+    Whisper's "<|0.00|> text <|2.40|><|2.40|> more <|5.00|>" output as (start, end, text).
+    The flag says whether the last text was closed by a timestamp (False: the decode stopped
+    in the middle of a segment, usually at the token limit).
+    """
     segs: List[Tuple[float, float, str]] = []
     text: List[int] = []
     start: Optional[float] = None
@@ -138,11 +143,37 @@ def split_by_timestamps(tokens: List[int], timestamp_begin: int, eot: int, decod
             last = t
         elif tok < eot:
             text.append(tok)
+    closed = True
     if text:
         body = decode(text).strip()
         if body:
             segs.append((start if start is not None else last, max(duration, last), body))
-    return segs
+            closed = False
+    return segs, closed
+
+
+_PUNCT = " ,.;:!?\u0964'\"-"
+
+
+def collapse_repeats(text: str, max_n: int = 10) -> str:
+    """
+    Whisper's failure mode on short or unclear audio is a phrase repeated until the token limit
+    ("text box banaye, text ko ek text box banaye, text ko ..."). A run of the same 1-3 words
+    three or more times, or of 4+ words two or more times, is cut to one copy.
+    """
+    words = text.split()
+    norm = [w.strip(_PUNCT).lower() for w in words]
+    for n in range(1, max_n + 1):
+        i = 0
+        while i + 2 * n <= len(words):
+            reps = 1
+            while i + (reps + 1) * n <= len(words) and norm[i + reps * n : i + (reps + 1) * n] == norm[i : i + n]:
+                reps += 1
+            if any(norm[i : i + n]) and (reps >= 3 or (reps >= 2 and n >= 4)):
+                del words[i + n : i + reps * n]
+                del norm[i + n : i + reps * n]
+            i += 1
+    return " ".join(words)
 
 
 class Engine:
@@ -158,6 +189,7 @@ class Engine:
         trim: bool = True,
         min_window_sec: float = 0.0,
         pad_sec: float = 3.0,
+        pad_audio: bool = True,
     ):
         from faster_whisper import WhisperModel
 
@@ -177,6 +209,7 @@ class Engine:
         self.trim = trim
         self.min_window_frames = int(min_window_sec * 100)
         self.pad_frames = int(pad_sec * 100)
+        self.pad_audio = pad_audio
         self.load_sec = time.time() - t0
         log.info("loaded %s (%s, %d threads) in %.1fs", model, compute_type, threads, self.load_sec)
 
@@ -184,6 +217,11 @@ class Engine:
 
     def _features(self, audio: np.ndarray) -> np.ndarray:
         """Log-mel features, cut to the audio's own length (see `trim`) instead of 30 s."""
+        if self.trim and self.pad_audio:
+            # Pad with real silence, so the padding looks like the end of a recording.
+            audio = np.concatenate([audio, np.zeros(self.pad_frames * 160, dtype=np.float32)])
+            feats = self.model.feature_extractor(audio)
+            return np.ascontiguousarray(feats[:, : min(feats.shape[-1] // 100 * 100 or 100, self.model.feature_extractor.nb_max_frames)])
         feats = self.model.feature_extractor(audio)
         n = feats.shape[-1]
         full = self.model.feature_extractor.nb_max_frames  # 3000 frames = 30 s
@@ -237,22 +275,23 @@ class Engine:
             hotwords=self.vocab.hotwords,
         )
 
-    def decode_window(self, audio: np.ndarray, preset: Preset, prompt: Optional[str], timestamps: bool) -> Tuple[str, float, List[Tuple[float, float, str]]]:
+    def _decode_once(self, audio: np.ndarray, preset: Preset, prompt: Optional[str], language: Optional[Tuple[str, float]] = None):
         """
-        One window of at most 30 s: encode once, pick the language from that encoding, decode
-        with faster-whisper's temperature fallback. Returns (language, probability, segments);
-        segment times are seconds from the start of `audio`.
+        One window of at most 30 s: encode once, pick the language from that encoding (unless
+        given), decode with faster-whisper's temperature fallback.
+        Returns (language, probability, segments, finished): `finished` is False when the decode
+        stopped at the token limit before the end of the audio.
         """
         from faster_whisper.tokenizer import Tokenizer
 
         audio = audio[: SAMPLE_RATE * 30]
         enc = self.model.encode(self._features(audio))
-        lang, prob = self._language(enc)
+        lang, prob = language or self._language(enc)
         tokenizer = Tokenizer(self.model.hf_tokenizer, True, task="transcribe", language=lang)
         dur = audio.size / SAMPLE_RATE
-        # A runaway decode (repeating a phrase until the window is full) costs seconds; real
-        # speech stays well under this (Hindi in Whisper's tokenizer is ~10 tokens/s).
-        want = min(220, int(30 + 25 * dur))
+        # Real speech needs at most ~16 tokens/s (Hindi; English ~5) plus timestamps. A higher
+        # cap only buys a longer runaway repetition.
+        want = min(220, int(20 + 20 * dur))
         previous = tokenizer.encode(" " + prompt.strip()) if prompt else []
         while True:
             prompt_tokens = self.model.get_prompt(tokenizer, previous, without_timestamps=False, hotwords=self.vocab.hotwords)
@@ -260,7 +299,8 @@ class Engine:
             if room >= want or not previous:
                 break
             previous = previous[min(len(previous), want - room) :]  # keep the most recent context
-        options = self._options(preset, tokenizer, timestamps=True, max_new_tokens=max(16, min(want, room)))
+        limit = max(16, min(want, room))
+        options = self._options(preset, tokenizer, timestamps=True, max_new_tokens=limit)
         result, avg_logprob, _temp, _cr = self.model.generate_with_fallback(enc, prompt_tokens, tokenizer, options)
         if (
             preset.no_speech_threshold is not None
@@ -268,11 +308,49 @@ class Engine:
             and preset.log_prob_threshold is not None
             and avg_logprob < preset.log_prob_threshold
         ):
-            return lang, prob, []
-        segs = clean_segments(split_by_timestamps(result.sequences_ids[0], tokenizer.timestamp_begin, tokenizer.eot, tokenizer.decode, dur), dur)
-        if not timestamps and segs:
-            return lang, prob, [(0.0, dur, " ".join(t for _a, _b, t in segs))]
-        return lang, prob, segs
+            return lang, prob, [], True
+        tokens = result.sequences_ids[0]
+        segs, closed = split_by_timestamps(tokens, tokenizer.timestamp_begin, tokenizer.eot, tokenizer.decode, dur)
+        return lang, prob, segs, closed and len(tokens) < limit
+
+    def decode_window(self, audio: np.ndarray, preset: Preset, prompt: Optional[str], timestamps: bool = True) -> Tuple[str, float, List[Tuple[float, float, str]]]:
+        """
+        Transcribe up to 30 s of audio. When the decode stops at the token limit before the end
+        (fast Hindi needs ~16 tokens per second), it goes on from the end of the last complete
+        segment, as Whisper's own long-form loop does. Returns (language, probability, segments)
+        with times in seconds from the start of `audio`; without `timestamps`, one segment with
+        all the text.
+        """
+        audio = audio[: SAMPLE_RATE * 30]
+        dur = audio.size / SAMPLE_RATE
+        offset = 0.0
+        out: List[Tuple[float, float, str]] = []
+        lang: Optional[Tuple[str, float]] = None
+        context = prompt or ""
+        for _ in range(6):
+            piece = audio[int(offset * SAMPLE_RATE) :]
+            pdur = piece.size / SAMPLE_RATE
+            if pdur < MIN_SPEECH_SEC:
+                break
+            l, p, segs, finished = self._decode_once(piece, preset, context or None, lang)
+            lang = lang or (l, p)
+            segs = clean_segments(segs, pdur)
+            if finished or len(segs) < 2:
+                out.extend((a + offset, b + offset, t) for a, b, t in segs)
+                break
+            # Stopped early: keep the complete segments, go on from the end of the last one.
+            keep = segs[:-1]
+            out.extend((a + offset, b + offset, t) for a, b, t in keep)
+            step = keep[-1][1]
+            if step < 1.0 or offset + step >= dur - MIN_SPEECH_SEC:
+                break
+            offset += step
+            if preset.carry_context:
+                context = ((prompt or "") + " " + " ".join(t for _a, _b, t in keep)).strip()
+        lang_name, prob = lang or (self.languages[0] if self.languages else "en", 0.0)
+        if not timestamps and out:
+            return lang_name, prob, [(0.0, dur, " ".join(t for _a, _b, t in out))]
+        return lang_name, prob, out
 
     # ---------- live: one utterance ----------
 

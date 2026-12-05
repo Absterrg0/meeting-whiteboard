@@ -1,0 +1,68 @@
+/** Shared types for the Discord meeting service (src/voice). */
+
+export type MeetingStatus = "joining" | "recording" | "finalizing" | "done" | "failed";
+
+export interface SpeakerInfo {
+  name: string;
+  /** Meeting seconds when first heard. */
+  firstSec: number;
+}
+
+/** One line of the live transcript, as stored in transcript.jsonl. */
+export interface LiveLine {
+  /** Meeting seconds when the utterance started. */
+  t: number;
+  end: number;
+  userId: string;
+  speaker: string;
+  text: string;
+  language: string | null;
+  /** Where the utterance's audio is, if it was kept: audio/<userId>/<seq>.pcm + byte range. */
+  audio: { file: string; offset: number; bytes: number } | null;
+}
+
+/** One utterance's audio, as indexed in audio/<userId>/<seq>.jsonl. */
+export interface AudioIndexEntry {
+  start: number;
+  end: number;
+  offset: number;
+  bytes: number;
+}
+
+export interface MeetingOutputs {
+  dir: string;
+  /** Live (during the call). */
+  live: { transcript: string; doc: string; state: string; events: string };
+  /** After the final pass; null until written. */
+  transcript: string | null;
+  transcriptText: string | null;
+  doc: string | null;
+  state: string | null;
+  events: string | null;
+  diagram: string | null;
+  /** Why the doc is missing when the transcript is there (no model key, agent failure). */
+  docNote: string | null;
+}
+
+export interface MeetingManifest {
+  version: 1;
+  id: string;
+  guildId: string;
+  channelId: string;
+  requestedBy: string;
+  title: string;
+  status: MeetingStatus;
+  startedAt: string;
+  endedAt: string | null;
+  stopReason: "empty" | "api" | "max-duration" | "disconnected" | "error" | null;
+  speakers: Record<string, SpeakerInfo>;
+  checkpoint: { seq: number; at: string; meetingSec: number } | null;
+  /** Lines the scribe had handled at the checkpoint. */
+  processed: number;
+  /** Complete audio files in the sink (relative paths). */
+  audioFiles: string[];
+  resumes: number;
+  final: { progress: number; startedAt: string | null; finishedAt: string | null; lines: number } | null;
+  outputs: MeetingOutputs;
+  error: string | null;
+}

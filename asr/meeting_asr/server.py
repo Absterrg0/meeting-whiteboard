@@ -1,0 +1,202 @@
+"""
+The ASR worker: HTTP on loopback inside the container. Node starts it (src/voice/asrClient.ts).
+
+  GET  /health                 {ok, model, ready, queue, rss_mb, peak_rss_mb, busy_sec}
+  POST /v1/utterance           body: 16 kHz mono s16le PCM -> {text, language, skipped, ...}
+  POST /v1/jobs                {"tracks": [{"speaker": "<id>", "utterances":
+                                  [{"start": sec, "path": "/abs/file.pcm", "offset": bytes, "bytes": n}]}]}
+                               -> {"id": ...}   (final pass, all tracks of one meeting)
+  GET  /v1/jobs/<id>           {status: queued|running|done|error, progress, lines?, error?}
+
+Settings come from the environment (see .env.example): ASR_MODEL, ASR_MODEL_DIR, ASR_THREADS,
+ASR_COMPUTE_TYPE, ASR_LANGUAGES, ASR_VOCAB_FILE, ASR_HOST, ASR_PORT, ASR_TOKEN.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import logging
+import os
+import resource
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Callable, List, Optional
+
+import numpy as np
+
+from .jobs import LIVE, FinalJobs, WorkQueue
+from .presets import FINAL, PRESETS
+from .vocab import load_vocabulary
+
+log = logging.getLogger("meeting_asr")
+
+MAX_UTTERANCE_BYTES = 16000 * 2 * 120  # 2 minutes
+MAX_JOB_BYTES = 10 * 1024 * 1024
+
+
+def rss_mb() -> float:
+    try:
+        with open("/proc/self/statm") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE") / 2**20
+    except OSError:
+        return 0.0
+
+
+def read_pcm(path: str, offset: int, nbytes: int) -> np.ndarray:
+    with open(path, "rb") as f:
+        f.seek(offset)
+        buf = f.read(nbytes)
+    n = len(buf) // 2 * 2
+    return np.frombuffer(buf[:n], dtype="<i2").astype(np.float32) / 32768.0
+
+
+class App:
+    """The engine plus queues; `engine` may be a fake in tests."""
+
+    def __init__(self, engine, token: Optional[str] = None, data_root: Optional[str] = None):
+        self.engine = engine
+        self.token = token or ""
+        # Final jobs may only read audio under this directory.
+        self.data_root = os.path.realpath(data_root) if data_root else None
+        self.work = WorkQueue()
+        self.jobs = FinalJobs(self.work, self._run_track)
+
+    def _check_path(self, path: str) -> str:
+        real = os.path.realpath(path)
+        if self.data_root and not (real == self.data_root or real.startswith(self.data_root + os.sep)):
+            raise ValueError(f"path outside the data directory: {path}")
+        return real
+
+    def _run_track(self, track: dict, progress: Callable[[float], None], run: Callable) -> List[dict]:
+        utts = []
+        for u in track.get("utterances", []):
+            utts.append((float(u["start"]), read_pcm(self._check_path(u["path"]), int(u["offset"]), int(u["bytes"]))))
+        preset = PRESETS.get(track.get("preset") or "final", FINAL)
+        return self.engine.transcribe_track(utts, preset, on_progress=progress, run=run)
+
+    def utterance(self, pcm: bytes, preset_name: str = "live", context: str = "") -> dict:
+        audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+        preset = PRESETS.get(preset_name, PRESETS["live"])
+        return self.work.submit(LIVE, lambda: self.engine.transcribe_utterance(audio, preset, context)).result()
+
+    def health(self) -> dict:
+        return {
+            "ok": True,
+            "ready": True,
+            "model": getattr(self.engine, "model_name", "?"),
+            "languages": getattr(self.engine, "languages", []),
+            "queue": self.work.pending(),
+            "busy_sec": round(self.work.busy_sec, 1),
+            "done": self.work.done,
+            "rss_mb": round(rss_mb()),
+            "peak_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024),
+            "threads": threading.active_count(),
+        }
+
+    def authorized(self, header: Optional[str]) -> bool:
+        if not self.token:
+            return True
+        return hmac.compare_digest((header or "").encode(), self.token.encode())
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *args):  # quiet: one line per error only
+            pass
+
+        def _send(self, code: int, body: dict) -> None:
+            data = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _body(self, limit: int) -> Optional[bytes]:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > limit:
+                self._send(413, {"error": f"body over {limit} bytes"})
+                return None
+            return self.rfile.read(n) if n else b""
+
+        def _auth(self) -> bool:
+            if app.authorized(self.headers.get("X-Asr-Token")):
+                return True
+            self._send(401, {"error": "bad token"})
+            return False
+
+        def do_GET(self):  # noqa: N802
+            if self.path == "/health":
+                return self._send(200, app.health())
+            if not self._auth():
+                return
+            if self.path.startswith("/v1/jobs/"):
+                job = app.jobs.jobs.get(self.path.rsplit("/", 1)[1])
+                return self._send(200, job.view()) if job else self._send(404, {"error": "no such job"})
+            self._send(404, {"error": "not found"})
+
+        def do_POST(self):  # noqa: N802
+            if not self._auth():
+                return
+            path, _, query = self.path.partition("?")
+            params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
+            try:
+                if path == "/v1/utterance":
+                    body = self._body(MAX_UTTERANCE_BYTES)
+                    if body is None:
+                        return
+                    return self._send(200, app.utterance(body, params.get("preset", "live")))
+                if path == "/v1/jobs":
+                    body = self._body(MAX_JOB_BYTES)
+                    if body is None:
+                        return
+                    spec = json.loads(body or b"{}")
+                    tracks = spec.get("tracks")
+                    if not isinstance(tracks, list):
+                        return self._send(400, {"error": "tracks must be a list"})
+                    for t in tracks:
+                        for u in t.get("utterances", []):
+                            app._check_path(u["path"])
+                    return self._send(202, app.jobs.start(tracks).view(with_lines=False))
+            except (ValueError, KeyError) as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001
+                log.exception("request failed")
+                return self._send(500, {"error": f"{type(e).__name__}: {e}"})
+            self._send(404, {"error": "not found"})
+
+    return Handler
+
+
+def serve(app: App, host: str, port: int) -> ThreadingHTTPServer:
+    httpd = ThreadingHTTPServer((host, port), make_handler(app))
+    httpd.daemon_threads = True
+    return httpd
+
+
+def main() -> None:
+    logging.basicConfig(level=os.environ.get("ASR_LOG_LEVEL", "INFO"), format="[asr] %(message)s", stream=sys.stderr)
+    from .engine import Engine
+
+    threads = int(os.environ.get("ASR_THREADS", "6"))
+    engine = Engine(
+        model=os.environ.get("ASR_MODEL", "large-v3-turbo"),
+        model_dir=os.environ.get("ASR_MODEL_DIR") or None,
+        threads=threads,
+        compute_type=os.environ.get("ASR_COMPUTE_TYPE", "int8"),
+        languages=[l.strip() for l in os.environ.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
+        vocab=load_vocabulary(os.environ.get("ASR_VOCAB_FILE")),
+        trim=os.environ.get("ASR_TRIM", "1") != "0",
+    )
+    app = App(engine, token=os.environ.get("ASR_TOKEN"), data_root=os.environ.get("ASR_DATA_ROOT"))
+    host, port = os.environ.get("ASR_HOST", "127.0.0.1"), int(os.environ.get("ASR_PORT", "8791"))
+    httpd = serve(app, host, port)
+    log.info("listening on %s:%d (model %s, %d threads, peak rss %d MB)", host, port, engine.model_name, threads, app.health()["peak_rss_mb"])
+    httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

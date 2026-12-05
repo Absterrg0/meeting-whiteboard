@@ -1,0 +1,661 @@
+/**
+ * One Discord call, from join to final outputs.
+ *
+ *   VoiceSource ── frames per user ──▶ SpeakerSegmenter ──▶ utterance
+ *     utterance audio ──▶ audio/<userId>/<seq>.pcm (+ .jsonl index)      (kept for the final pass)
+ *     utterance audio ──▶ ASR worker (live preset) ──▶ line ──▶ MeetingSession.addUtterance
+ *   every checkpointMs: transcript, events, state, doc, new audio files, manifest ──▶ sink
+ *   channel empty for emptyTimeoutMs, or stop(): leave ──▶ final ASR pass over all audio
+ *     ──▶ final/transcript.jsonl ──▶ doc rebuilt from it (runHeadless) ──▶ final/ outputs
+ *
+ * The session, scribe, editor and reducer are the existing ones (src/session.ts, src/agent,
+ * src/core); this class only feeds them lines and decides when things happen.
+ */
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { emptyUsage, type AgentRuntime } from "../agent/index.js";
+import { toMermaid } from "../core/render.js";
+import { formatTs, type ChangeEvent, type Utterance } from "../core/types.js";
+import { MeetingSession, runHeadless } from "../session.js";
+import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
+import { BYTES_PER_SEC } from "./audio.js";
+import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
+import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
+import type { VoiceSource } from "./source.js";
+import type { AudioIndexEntry, LiveLine, MeetingManifest, MeetingOutputs, MeetingStatus } from "./types.js";
+
+export interface MeetingConfig {
+  checkpointMs: number;
+  emptyTimeoutMs: number;
+  maxDurationMs: number;
+  joinTimeoutMs: number;
+  segmenter: SegmenterOptions;
+  /** Utterance requests in flight per meeting (lines are still added in order). */
+  liveConcurrency: number;
+  finalPollMs: number;
+  /** Put audio in the sink (a git sink may not want it). */
+  sinkAudio: boolean;
+}
+
+export const DEFAULT_MEETING_CONFIG: MeetingConfig = {
+  checkpointMs: 120_000,
+  emptyTimeoutMs: 120_000,
+  maxDurationMs: 4 * 3600_000,
+  joinTimeoutMs: 30_000,
+  segmenter: DEFAULT_SEGMENTER,
+  liveConcurrency: 2,
+  finalPollMs: 2000,
+  sinkAudio: true,
+};
+
+export type Logger = (level: "info" | "warn" | "error", message: string) => void;
+
+export interface RebuildResult {
+  doc: string;
+  state: string;
+  events: string;
+  diagram: string;
+}
+
+export interface MeetingDeps {
+  /** Parent of the meeting's working directory (DATA_DIR/meetings). */
+  meetingsDir: string;
+  sink: MeetingSink;
+  asr: AsrApi;
+  source: VoiceSource;
+  /** A fresh agent for the live doc and one for the final rebuild; null = transcript only. */
+  agent: () => AgentRuntime | null;
+  /** Why there is no agent (shown in the status and outputs). */
+  agentNote: string | null;
+  config: MeetingConfig;
+  log: Logger;
+  now?: () => number;
+  /** Rebuild the doc from the final transcript (default: runHeadless with a fresh agent). */
+  rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime) => Promise<RebuildResult>;
+}
+
+/** An agent that never calls a model: the transcript is kept, the doc stays empty. */
+export const TRANSCRIPT_ONLY: AgentRuntime = {
+  config: { model: "none (transcript only)" },
+  step: async () => ({ applied: 0, errors: [], note: "", usage: emptyUsage() }),
+};
+
+function jsonl<T>(text: string): T[] {
+  return text
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as T);
+}
+
+export function newManifest(id: string, guildId: string, channelId: string, requestedBy: string, startedAt: Date, dir: string): MeetingManifest {
+  return {
+    version: 1,
+    id,
+    guildId,
+    channelId,
+    requestedBy,
+    title: `Discord call ${startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`,
+    status: "joining",
+    startedAt: startedAt.toISOString(),
+    endedAt: null,
+    stopReason: null,
+    speakers: {},
+    checkpoint: null,
+    processed: 0,
+    audioFiles: [],
+    resumes: 0,
+    final: null,
+    outputs: outputsFor(dir),
+    error: null,
+  };
+}
+
+function outputsFor(dir: string): MeetingOutputs {
+  return {
+    dir,
+    live: { transcript: join(dir, "transcript.jsonl"), doc: join(dir, "design-doc.md"), state: join(dir, "state.json"), events: join(dir, "events.jsonl") },
+    transcript: null,
+    transcriptText: null,
+    doc: null,
+    state: null,
+    events: null,
+    diagram: null,
+    docNote: null,
+  };
+}
+
+export class Meeting {
+  manifest: MeetingManifest;
+  readonly dir: string;
+  session: MeetingSession;
+  lines: LiveLine[] = [];
+  private segmenters = new Map<string, SpeakerSegmenter>();
+  private audioSeq = 0;
+  private audioBytes = new Map<string, number>();
+  private periodFiles = new Set<string>();
+  private liveQueue: { seg: SpeechSegment; ref: LiveLine["audio"] }[] = [];
+  private inflight = 0;
+  private outChain: Promise<void> = Promise.resolve();
+  private pendingStarts: number[] = [];
+  private timers: NodeJS.Timeout[] = [];
+  private emptyTimer: NodeJS.Timeout | null = null;
+  private checkpointing: Promise<void> | null = null;
+  private finalizing: Promise<void> | null = null;
+  private stopping: Promise<void> | null = null;
+  private liveFailures = 0;
+  private now: () => number;
+  private log: Logger;
+
+  constructor(
+    private deps: MeetingDeps,
+    manifest: MeetingManifest,
+  ) {
+    this.manifest = manifest;
+    this.dir = join(deps.meetingsDir, manifest.id);
+    this.now = deps.now ?? Date.now;
+    this.log = (level, msg) => deps.log(level, `[${manifest.id}] ${msg}`);
+    mkdirSync(this.dir, { recursive: true });
+    this.session = this.newSession();
+  }
+
+  private newSession(): MeetingSession {
+    const agent = this.deps.agent() ?? TRANSCRIPT_ONLY;
+    const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false });
+    s.on("error", () => {});
+    return s;
+  }
+
+  get id(): string {
+    return this.manifest.id;
+  }
+
+  get status(): MeetingStatus {
+    return this.manifest.status;
+  }
+
+  /** Meeting time, seconds since the call started (wall clock, so a restart shows as a gap). */
+  meetingSec(): number {
+    return Math.max(0, (this.now() - Date.parse(this.manifest.startedAt)) / 1000);
+  }
+
+  // ---------- lifecycle ----------
+
+  /** Join the channel and start recording. */
+  async start(): Promise<void> {
+    this.manifest.status = "joining";
+    this.writeManifest();
+    try {
+      await withTimeout(this.deps.source.start(this.handlers()), this.deps.config.joinTimeoutMs, "joining the voice channel timed out");
+    } catch (e) {
+      this.manifest.status = "failed";
+      this.manifest.error = `could not join: ${(e as Error).message}`;
+      this.manifest.endedAt = new Date(this.now()).toISOString();
+      this.log("error", this.manifest.error);
+      await this.checkpoint("join failed").catch(() => {});
+      await this.deps.source.stop().catch(() => {});
+      throw e;
+    }
+    this.manifest.status = "recording";
+    this.session.startLive(this.meetingSec());
+    this.startTimers();
+    this.onPresence(this.deps.source.humans());
+    await this.checkpoint("started");
+    this.log("info", `recording in channel ${this.manifest.channelId}`);
+  }
+
+  /**
+   * Restore from a checkpoint's files (from the sink) into the working directory and rebuild
+   * the session. Then resume(): rejoin (recording) or finalize again (finalizing).
+   */
+  static restore(deps: MeetingDeps, files: Map<string, Buffer>): Meeting {
+    const manifest = JSON.parse(files.get(MANIFEST)!.toString("utf8")) as MeetingManifest;
+    const dir = join(deps.meetingsDir, manifest.id);
+    // The checkpoint is the truth: anything newer in the working directory is from after it.
+    rmSync(dir, { recursive: true, force: true });
+    for (const [p, data] of files) {
+      const target = join(dir, safeRelPath(p));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, data);
+    }
+    manifest.outputs = { ...outputsFor(dir), ...pickFinal(manifest.outputs) };
+    const m = new Meeting(deps, manifest);
+    m.lines = existsSync(join(dir, "transcript.jsonl")) ? jsonl<LiveLine>(readFileSync(join(dir, "transcript.jsonl"), "utf8")) : [];
+    for (const f of manifest.audioFiles) if (f.endsWith(".pcm")) m.audioBytes.set(f, files.get(f)?.length ?? 0);
+    m.audioSeq = (manifest.checkpoint?.seq ?? -1) + 1;
+    const events = existsSync(join(dir, "events.jsonl")) ? jsonl<ChangeEvent>(readFileSync(join(dir, "events.jsonl"), "utf8")) : [];
+    m.session.restoreLive({ events, transcript: m.lines.map((l, idx) => toUtterance(l, idx)), processed: manifest.processed, at: m.meetingSec() });
+    manifest.resumes++;
+    return m;
+  }
+
+  /** After restore(): carry on where the checkpoint left off. */
+  async resume(): Promise<void> {
+    const st = this.manifest.status;
+    if (st === "finalizing") {
+      this.log("info", "resuming the final pass");
+      void this.finalize();
+      return;
+    }
+    if (st !== "recording" && st !== "joining") return;
+    this.log("info", `resuming from checkpoint ${this.manifest.checkpoint?.seq ?? "-"} (${this.lines.length} lines)`);
+    try {
+      await withTimeout(this.deps.source.start(this.handlers()), this.deps.config.joinTimeoutMs, "rejoining the voice channel timed out");
+    } catch (e) {
+      // The channel can't be rejoined (gone, no permission, Discord down): finish with what we have.
+      this.log("warn", `could not rejoin: ${(e as Error).message}; finalizing`);
+      this.manifest.error = `could not rejoin after a restart: ${(e as Error).message}`;
+      await this.stop("disconnected");
+      return;
+    }
+    this.manifest.status = "recording";
+    this.startTimers();
+    this.onPresence(this.deps.source.humans());
+    await this.checkpoint("resumed");
+  }
+
+  /** Leave the call and run the final pass. Idempotent; resolves once the bot has left. */
+  stop(reason: NonNullable<MeetingManifest["stopReason"]>): Promise<void> {
+    if (this.stopping) return this.stopping;
+    if (this.manifest.status !== "recording" && this.manifest.status !== "joining") return Promise.resolve();
+    this.log("info", `stopping (${reason})`);
+    this.manifest.status = "finalizing";
+    this.manifest.stopReason = reason;
+    this.manifest.endedAt = new Date(this.now()).toISOString();
+    this.stopTimers();
+    for (const s of this.segmenters.values()) s.flush();
+    this.stopping = (async () => {
+      await this.deps.source.stop().catch((e) => this.log("warn", `leaving: ${(e as Error).message}`));
+      await this.checkpoint(`stopped (${reason})`).catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
+      void this.finalize();
+    })();
+    return this.stopping;
+  }
+
+  /** Stop timers without finishing (service shutdown: the checkpoint lets a restart resume). */
+  async suspend(): Promise<void> {
+    this.stopTimers();
+    if (this.manifest.status === "recording") {
+      for (const s of this.segmenters.values()) s.flush();
+      await this.checkpoint("service shutdown").catch(() => {});
+      await this.deps.source.stop().catch(() => {});
+    }
+    this.session.dispose();
+  }
+
+  /** Resolves when the final pass is over (or at once if the meeting was never stopped). */
+  async whenFinished(): Promise<void> {
+    if (this.stopping) await this.stopping;
+    if (this.finalizing) await this.finalizing;
+  }
+
+  private handlers() {
+    return {
+      onAudio: (userId: string, pcm: Buffer) => this.onAudio(userId, pcm),
+      onSpeaker: (userId: string, name: string) => this.onSpeaker(userId, name),
+      onPresence: (n: number) => this.onPresence(n),
+      onDisconnect: (reason: string) => {
+        this.manifest.error = `voice connection lost: ${reason}`;
+        void this.stop("disconnected");
+      },
+      onLog: (level: "info" | "warn" | "error", msg: string) => this.log(level, msg),
+    };
+  }
+
+  private startTimers() {
+    this.stopTimers();
+    const tick = setInterval(() => {
+      const ms = this.meetingSec() * 1000;
+      for (const s of this.segmenters.values()) s.tick(ms);
+    }, 100);
+    const cp = setInterval(() => void this.checkpoint("periodic").catch((e) => this.log("error", `checkpoint failed: ${(e as Error).message}`)), this.deps.config.checkpointMs);
+    const maxLeft = this.deps.config.maxDurationMs - this.meetingSec() * 1000;
+    const max = setTimeout(() => void this.stop("max-duration"), Math.max(0, maxLeft));
+    this.timers.push(tick, cp, max);
+  }
+
+  private stopTimers() {
+    for (const t of this.timers) clearInterval(t);
+    this.timers = [];
+    if (this.emptyTimer) clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+  }
+
+  // ---------- input ----------
+
+  onAudio(userId: string, pcm16k: Buffer) {
+    if (this.manifest.status !== "recording") return;
+    let seg = this.segmenters.get(userId);
+    if (!seg) {
+      seg = new SpeakerSegmenter(userId, (s) => this.onSegment(s), this.deps.config.segmenter);
+      this.segmenters.set(userId, seg);
+    }
+    seg.push(pcm16k, this.meetingSec() * 1000);
+  }
+
+  onSpeaker(userId: string, name: string) {
+    const known = this.manifest.speakers[userId];
+    if (known && known.name === name) return;
+    this.manifest.speakers[userId] = { name, firstSec: known?.firstSec ?? Math.round(this.meetingSec()) };
+  }
+
+  onPresence(humans: number) {
+    if (this.manifest.status !== "recording") return;
+    if (humans > 0) {
+      if (this.emptyTimer) {
+        clearTimeout(this.emptyTimer);
+        this.emptyTimer = null;
+        this.log("info", "someone is back; not leaving");
+      }
+      return;
+    }
+    if (!this.emptyTimer) {
+      this.log("info", `channel empty; leaving in ${this.deps.config.emptyTimeoutMs / 1000}s unless someone joins`);
+      this.emptyTimer = setTimeout(() => void this.stop("empty"), this.deps.config.emptyTimeoutMs);
+    }
+  }
+
+  /** The label a user's lines get: display name, made unique if two people share it. */
+  speakerLabel(userId: string): string {
+    const name = this.manifest.speakers[userId]?.name ?? `User ${userId.slice(-4)}`;
+    const clash = Object.entries(this.manifest.speakers).some(([id, s]) => id !== userId && s.name === name);
+    return clash ? `${name} (${userId.slice(-4)})` : name;
+  }
+
+  private onSegment(seg: SpeechSegment) {
+    const ref = this.storeAudio(seg);
+    this.liveQueue.push({ seg, ref });
+    this.pendingStarts.push(seg.startMs / 1000);
+    this.pumpLive();
+  }
+
+  // ---------- audio store ----------
+
+  private storeAudio(seg: SpeechSegment): LiveLine["audio"] {
+    const file = `audio/${seg.userId}/${String(this.audioSeq).padStart(4, "0")}.pcm`;
+    const offset = this.audioBytes.get(file) ?? 0;
+    const abs = join(this.dir, safeRelPath(file));
+    mkdirSync(dirname(abs), { recursive: true });
+    appendFileSync(abs, seg.pcm);
+    const entry: AudioIndexEntry = { start: round2(seg.startMs / 1000), end: round2(seg.endMs / 1000), offset, bytes: seg.pcm.length };
+    appendFileSync(abs.replace(/\.pcm$/, ".jsonl"), JSON.stringify(entry) + "\n");
+    this.audioBytes.set(file, offset + seg.pcm.length);
+    this.periodFiles.add(file);
+    return { file, offset, bytes: seg.pcm.length };
+  }
+
+  // ---------- live transcription ----------
+
+  private pumpLive() {
+    while (this.inflight < this.deps.config.liveConcurrency && this.liveQueue.length) {
+      const job = this.liveQueue.shift()!;
+      this.inflight++;
+      const result = this.transcribeLive(job.seg.pcm).finally(() => {
+        this.inflight--;
+        this.pumpLive();
+      });
+      // Requests overlap; lines are added in the order the utterances ended.
+      this.outChain = this.outChain.then(async () => {
+        const r = await result;
+        this.pendingStarts.shift();
+        if (r) this.addLine(job.seg, job.ref, r.text, r.language);
+      });
+    }
+  }
+
+  private async transcribeLive(pcm: Buffer): Promise<{ text: string; language: string | null } | null> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const r = await this.deps.asr.utterance(pcm);
+        this.liveFailures = 0;
+        return r.skipped || !r.text.trim() ? null : { text: r.text.trim(), language: r.language };
+      } catch (e) {
+        if (attempt === 1) {
+          // The audio is stored, so the final pass still gets it.
+          this.liveFailures++;
+          this.log("warn", `live transcription failed (kept for the final pass): ${(e as Error).message}`);
+        } else await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    return null;
+  }
+
+  private addLine(seg: SpeechSegment, ref: LiveLine["audio"], text: string, language: string | null) {
+    const line: LiveLine = { t: round2(seg.startMs / 1000), end: round2(seg.endMs / 1000), userId: seg.userId, speaker: this.speakerLabel(seg.userId), text, language, audio: ref };
+    if (!this.manifest.speakers[seg.userId]) this.onSpeaker(seg.userId, line.speaker);
+    this.lines.push(line);
+    try {
+      appendFileSync(join(this.dir, "transcript.jsonl"), JSON.stringify(line) + "\n");
+    } catch {
+      /* the checkpoint rewrites it */
+    }
+    if (this.manifest.status === "recording" || this.manifest.status === "finalizing") {
+      this.session.addUtterance({ speaker: line.speaker, text: line.text, t: line.t });
+    }
+  }
+
+  /** Wait until every utterance so far has been transcribed live (or failed). */
+  async liveIdle(): Promise<void> {
+    while (this.liveQueue.length || this.inflight) await this.outChain;
+    await this.outChain;
+  }
+
+  // ---------- checkpoints ----------
+
+  checkpoint(reason: string): Promise<void> {
+    if (this.checkpointing) return this.checkpointing.then(() => this.checkpoint(reason));
+    this.checkpointing = this.doCheckpoint(reason).finally(() => {
+      this.checkpointing = null;
+    });
+    return this.checkpointing;
+  }
+
+  private async doCheckpoint(reason: string): Promise<void> {
+    const seq = this.audioSeq;
+    // New utterances go to the next period's files from here on.
+    this.audioSeq++;
+    const closed = [...this.periodFiles].sort();
+    this.periodFiles.clear();
+    const files: SinkFile[] = [];
+    for (const f of closed) {
+      const pcm = join(this.dir, safeRelPath(f));
+      for (const p of [f, f.replace(/\.pcm$/, ".jsonl")]) {
+        this.manifest.audioFiles.push(p);
+        if (this.deps.config.sinkAudio || p.endsWith(".jsonl")) files.push({ path: p, data: readFileSync(p === f ? pcm : pcm.replace(/\.pcm$/, ".jsonl")) });
+      }
+    }
+    files.push({ path: "transcript.jsonl", data: this.lines.map((l) => JSON.stringify(l)).join("\n") + (this.lines.length ? "\n" : "") });
+    files.push({ path: "events.jsonl", data: this.session.events.map((e) => JSON.stringify(e)).join("\n") + (this.session.events.length ? "\n" : "") });
+    files.push({ path: "state.json", data: JSON.stringify(this.session.state, null, 2) });
+    files.push({ path: "design-doc.md", data: this.session.markdown() });
+    for (const f of ["final/transcript.jsonl", "final/transcript.md", "final/design-doc.md", "final/state.json", "final/events.jsonl", "final/diagram.mmd"]) {
+      const abs = join(this.dir, safeRelPath(f));
+      if (existsSync(abs)) files.push({ path: f, data: readFileSync(abs) });
+    }
+    this.manifest.checkpoint = { seq, at: new Date(this.now()).toISOString(), meetingSec: Math.round(this.meetingSec()) };
+    this.manifest.processed = this.session.processedCount();
+    const manifest = JSON.stringify(this.manifest, null, 2);
+    files.push({ path: MANIFEST, data: manifest });
+    writeFileSync(join(this.dir, MANIFEST), manifest);
+    await this.deps.sink.put(this.manifest.id, files, `checkpoint ${seq}: ${reason}, ${this.lines.length} lines`);
+  }
+
+  private writeManifest() {
+    writeFileSync(join(this.dir, MANIFEST), JSON.stringify(this.manifest, null, 2));
+  }
+
+  // ---------- final pass ----------
+
+  finalize(): Promise<void> {
+    if (!this.finalizing) this.finalizing = this.runFinal();
+    return this.finalizing;
+  }
+
+  /** Every stored utterance, grouped by speaker, for the worker. */
+  finalTracks(): FinalTrack[] {
+    const byUser = new Map<string, FinalTrack["utterances"]>();
+    for (const f of this.manifest.audioFiles) {
+      if (!f.endsWith(".jsonl")) continue;
+      const pcmRel = f.replace(/\.jsonl$/, ".pcm");
+      const pcmAbs = join(this.dir, safeRelPath(pcmRel));
+      if (!existsSync(pcmAbs)) continue; // audio not kept (sinkAudio off and restored elsewhere)
+      const userId = f.split("/")[1]!;
+      const list = byUser.get(userId) ?? [];
+      for (const e of jsonl<AudioIndexEntry>(readFileSync(join(this.dir, safeRelPath(f)), "utf8"))) {
+        list.push({ start: e.start, path: pcmAbs, offset: e.offset, bytes: e.bytes });
+      }
+      byUser.set(userId, list);
+    }
+    return [...byUser].map(([speaker, utterances]) => ({ speaker, utterances: utterances.sort((a, b) => a.start - b.start) }));
+  }
+
+  private async runFinal(): Promise<void> {
+    this.manifest.status = "finalizing";
+    this.manifest.final = { progress: 0, startedAt: new Date(this.now()).toISOString(), finishedAt: null, lines: 0 };
+    try {
+      // The live doc catches up beside the final pass (it is the fallback if the rebuild fails).
+      const liveDone = (async () => {
+        await this.liveIdle();
+        await this.session.finish();
+      })().catch((e) => this.log("warn", `live doc: ${(e as Error).message}`));
+
+      const tracks = this.finalTracks();
+      const covered = new Set(tracks.flatMap((t) => t.utterances.map((u) => `${t.speaker}@${u.start}`)));
+      let finalLines: FinalLine[] = [];
+      if (tracks.length) {
+        const jobId = await this.deps.asr.startFinal(tracks);
+        for (;;) {
+          const view = await this.deps.asr.job(jobId);
+          if (this.manifest.final) this.manifest.final.progress = view.progress;
+          if (view.status === "done") {
+            finalLines = view.lines ?? [];
+            break;
+          }
+          if (view.status === "error") throw new Error(`final transcription failed: ${view.error}`);
+          await new Promise((r) => setTimeout(r, this.deps.config.finalPollMs));
+        }
+      }
+      await liveDone;
+      const merged = this.mergeFinal(finalLines, covered);
+      const dir = join(this.dir, "final");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "transcript.jsonl"), merged.map((l) => JSON.stringify(l)).join("\n") + (merged.length ? "\n" : ""));
+      writeFileSync(join(dir, "transcript.md"), transcriptMarkdown(this.manifest, merged));
+      this.manifest.outputs.transcript = join(dir, "transcript.jsonl");
+      this.manifest.outputs.transcriptText = join(dir, "transcript.md");
+      this.manifest.final!.lines = merged.length;
+      this.manifest.final!.progress = 1;
+
+      const agent = this.deps.agent();
+      if (!agent) {
+        this.manifest.outputs.docNote = this.deps.agentNote ?? "no model configured";
+      } else if (!merged.length) {
+        this.manifest.outputs.docNote = "nothing was said";
+      } else {
+        const utterances = merged.map((l, idx) => toUtterance(l, idx));
+        const rebuild = this.deps.rebuildDoc ?? defaultRebuild;
+        const r = await rebuild(utterances, dir, this.manifest.title, agent);
+        Object.assign(this.manifest.outputs, { doc: r.doc, state: r.state, events: r.events, diagram: r.diagram, docNote: null });
+      }
+      this.manifest.status = "done";
+      this.manifest.final!.finishedAt = new Date(this.now()).toISOString();
+      this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}`);
+    } catch (e) {
+      this.manifest.status = "failed";
+      this.manifest.error = (e as Error).message;
+      this.log("error", `final pass failed: ${(e as Error).message}`);
+    } finally {
+      this.session.dispose();
+      await this.checkpoint(this.manifest.status === "done" ? "final outputs" : "final pass failed").catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
+    }
+  }
+
+  /**
+   * Final transcript: the final pass's lines, plus live lines whose audio the final pass did
+   * not have (audio not kept in the sink, or lost). Sorted by time.
+   */
+  private mergeFinal(lines: FinalLine[], covered: Set<string>): LiveLine[] {
+    const out: LiveLine[] = lines.map((l) => ({
+      t: l.start,
+      end: l.end,
+      userId: l.speaker,
+      speaker: this.speakerLabel(l.speaker),
+      text: l.text,
+      language: l.language,
+      audio: null,
+    }));
+    for (const l of this.lines) {
+      const hasAudio = l.audio && covered.has(`${l.userId}@${round2(l.t)}`);
+      if (!hasAudio) out.push({ ...l, audio: null });
+    }
+    return out.sort((a, b) => a.t - b.t || a.userId.localeCompare(b.userId));
+  }
+
+  // ---------- status ----------
+
+  view() {
+    const m = this.manifest;
+    const oldest = this.pendingStarts[0];
+    return {
+      id: m.id,
+      guildId: m.guildId,
+      channelId: m.channelId,
+      requestedBy: m.requestedBy,
+      title: m.title,
+      status: m.status,
+      startedAt: m.startedAt,
+      endedAt: m.endedAt,
+      stopReason: m.stopReason,
+      speakers: Object.entries(m.speakers).map(([userId, s]) => ({ userId, name: s.name, label: this.speakerLabel(userId) })),
+      lines: this.lines.length,
+      live: {
+        pendingUtterances: this.liveQueue.length + this.inflight,
+        lagSec: oldest === undefined ? 0 : Math.round(this.meetingSec() - oldest),
+        transcriptionFailures: this.liveFailures,
+        docItems: Object.keys(this.session.state.items).length,
+        model: this.session.agent.config.model,
+      },
+      source: m.status === "recording" ? this.deps.source.stats() : undefined,
+      checkpoint: m.checkpoint,
+      resumes: m.resumes,
+      final: m.final,
+      outputs: m.outputs,
+      error: m.error,
+    };
+  }
+}
+
+function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {
+  if (!o) return {};
+  const { transcript, transcriptText, doc, state, events, diagram, docNote } = o;
+  return { transcript, transcriptText, doc, state, events, diagram, docNote };
+}
+
+function toUtterance(l: LiveLine, idx: number): Utterance {
+  return { t: l.t, ts: formatTs(l.t), speaker: l.speaker, text: l.text, idx };
+}
+
+function round2(x: number): number {
+  return Math.round(x * 100) / 100;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: NodeJS.Timeout;
+  return Promise.race([p, new Promise<T>((_, reject) => (timer = setTimeout(() => reject(new Error(message)), ms)))]).finally(() => clearTimeout(timer));
+}
+
+export function transcriptMarkdown(m: MeetingManifest, lines: LiveLine[]): string {
+  const head = [`# ${m.title}`, "", `Guild ${m.guildId}, channel ${m.channelId}. Started ${m.startedAt}${m.endedAt ? `, ended ${m.endedAt}` : ""}.`, ""];
+  return head.concat(lines.map((l) => `**${formatTs(l.t)} ${l.speaker}:** ${l.text}`), "").join("\n");
+}
+
+/** The default rebuild: a headless run of the same agent over the final transcript. */
+async function defaultRebuild(utterances: Utterance[], dir: string, title: string, agent: AgentRuntime): Promise<RebuildResult> {
+  // runHeadless writes design-doc.md, state.json and events.jsonl to <outDir>/<id> = dir.
+  const s = await runHeadless(utterances, { agent, outDir: dirname(dir), id: "final", title });
+  const diagram = join(dir, "diagram.mmd");
+  writeFileSync(diagram, toMermaid(s.state));
+  writeFileSync(join(dir, "design-doc.md"), s.markdown());
+  return { doc: join(dir, "design-doc.md"), state: join(dir, "state.json"), events: join(dir, "events.jsonl"), diagram };
+}
+
+export { BYTES_PER_SEC };

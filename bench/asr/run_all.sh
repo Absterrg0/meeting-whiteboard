@@ -29,5 +29,6 @@ done
 for set in hindi mixed; do
   run "large-v3-turbo-$set-live-autolang" --model large-v3-turbo --set $set --preset live --vocab "$VOCAB" --languages auto
 done
+run "large-v3-turbo-mixed-live-padfeatures" --model large-v3-turbo --set mixed --preset live --vocab "$VOCAB" --pad-features
 run "large-v3-turbo-mixed-live-novocab" --model large-v3-turbo --set mixed --preset live
 run "large-v3-turbo-mixed-live-hi-only" --model large-v3-turbo --set mixed --preset live --vocab "$VOCAB" --languages hi

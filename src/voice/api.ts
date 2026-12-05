@@ -1,0 +1,96 @@
+/**
+ * The meeting service API (port 8790). Every route except /health needs the shared secret in
+ * X-Meeting-Secret. Contract: docs/discord-voice-plan.md.
+ */
+import { createHash, timingSafeEqual } from "node:crypto";
+import { Hono, type MiddlewareHandler } from "hono";
+import type { MeetingSink } from "./sink.js";
+import { readFile } from "node:fs/promises";
+import { MANIFEST } from "./sink.js";
+import { validStart, type MeetingManager } from "./manager.js";
+
+/**
+ * Constant-time comparison of the presented secret with the configured one. Both are hashed
+ * first, so the comparison is over equal-length digests and neither the content nor the length
+ * of the secret leaks through timing.
+ */
+export function secretMatches(presented: string | undefined, expected: string): boolean {
+  if (!expected) return false;
+  const a = createHash("sha256").update(presented ?? "", "utf8").digest();
+  const b = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(a, b) && presented !== undefined;
+}
+
+export function requireSecret(secret: string): MiddlewareHandler {
+  return async (c, next) => {
+    if (c.req.path === "/health") return next();
+    if (!secret) return c.json({ error: "MEETING_SECRET is not configured; the service refuses all requests" }, 503);
+    if (!secretMatches(c.req.header("x-meeting-secret"), secret)) return c.json({ error: "missing or wrong X-Meeting-Secret" }, 401);
+    await next();
+  };
+}
+
+export interface HealthInfo {
+  (): Promise<Record<string, unknown>>;
+}
+
+export function createApi(opts: { manager: MeetingManager; secret: string; health: HealthInfo; sink: MeetingSink; ready: () => string | null }) {
+  const { manager } = opts;
+  const app = new Hono();
+  app.use("*", requireSecret(opts.secret));
+
+  app.get("/health", async (c) => c.json(await opts.health()));
+
+  app.post("/meetings/start", async (c) => {
+    const body = await c.req.json().catch(() => null);
+    const v = validStart(body);
+    if (typeof v === "string") return c.json({ error: v }, 400);
+    const notReady = opts.ready();
+    if (notReady) return c.json({ error: notReady }, 503);
+    const r = await manager.start(v.guildId, v.channelId, v.requestedBy);
+    switch (r.kind) {
+      case "created":
+        return c.json(r.meeting.view(), 201);
+      case "existing":
+        return c.json(r.meeting.view(), 200);
+      case "conflict":
+        return c.json({ error: `this guild already has a meeting in channel ${r.meeting.manifest.channelId}`, id: r.meeting.id }, 409);
+      case "busy":
+        return c.json({ error: r.error }, 503);
+      case "failed":
+        return c.json({ error: r.error, id: r.meeting.id, status: r.meeting.status }, 502);
+    }
+  });
+
+  app.post("/meetings/:id/stop", async (c) => {
+    const m = manager.get(c.req.param("id"));
+    if (!m) return c.json({ error: "no such meeting (or it is not loaded in this process)" }, 404);
+    void manager.stop(m.id);
+    // stop() flips the status synchronously before its first await.
+    return c.json({ id: m.id, status: m.status === "recording" || m.status === "joining" ? "finalizing" : m.status }, 202);
+  });
+
+  app.get("/meetings/:id", async (c) => {
+    const id = c.req.param("id");
+    const m = manager.get(id);
+    if (m) return c.json(m.view());
+    // A meeting from before a restart that is already finished: its manifest from the sink.
+    const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
+    const manifest = files?.get(MANIFEST);
+    if (!manifest) return c.json({ error: "no such meeting" }, 404);
+    return c.json(JSON.parse(manifest.toString("utf8")));
+  });
+
+  app.get("/meetings", async (c) => c.json({ meetings: await manager.list() }));
+
+  // The rendered doc and transcript, for a quick look (paths are in GET /meetings/:id).
+  app.get("/meetings/:id/doc", async (c) => {
+    const m = manager.get(c.req.param("id"));
+    const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.live.doc;
+    if (!path) return c.json({ error: "no such meeting" }, 404);
+    return c.text(await readFile(path, "utf8").catch(() => ""), 200, { "Content-Type": "text/markdown; charset=utf-8" });
+  });
+
+  app.notFound((c) => c.json({ error: "not found" }, 404));
+  return app;
+}

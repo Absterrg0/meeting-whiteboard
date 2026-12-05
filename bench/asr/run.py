@@ -69,6 +69,7 @@ def main():
     ap.add_argument("--compute-type", default="int8")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--no-trim", action="store_true", help="pad every window to 30 s (Whisper's default)")
+    ap.add_argument("--pad-features", action="store_true", help="pad the log-mel features with zeros (faster-whisper's way) instead of the audio with silence")
     ap.add_argument("--min-window", type=float, default=0.0, help="shortest encoder window in seconds when trimming")
     ap.add_argument("--label", default="")
     ap.add_argument("--hyps", default=None, help="write per-clip hypotheses here (jsonl)")
@@ -79,7 +80,7 @@ def main():
     langs = [] if a.languages == "auto" else a.languages.split(",")
     vocab = load_vocabulary(a.vocab)
     rss0 = peak_rss_mb()
-    engine = Engine(a.model, model_dir=a.model_dir, threads=a.threads, compute_type=a.compute_type, languages=langs, vocab=vocab, local_files_only=True, trim=not a.no_trim, min_window_sec=a.min_window)
+    engine = Engine(a.model, model_dir=a.model_dir, threads=a.threads, compute_type=a.compute_type, languages=langs, vocab=vocab, local_files_only=True, trim=not a.no_trim, min_window_sec=a.min_window, pad_audio=not a.pad_features)
     rss_loaded = peak_rss_mb()
     d = os.path.join(a.samples, a.set)
     refs = [json.loads(l) for l in open(os.path.join(d, "refs.jsonl"), encoding="utf-8")]
@@ -150,6 +151,7 @@ def main():
         "vocab": bool(a.vocab),
         "trim": not a.no_trim,
         "min_window": a.min_window,
+        "pad_audio": not a.pad_features,
         "threads": a.threads,
         "clips": len(clips),
         "audio_sec": round(audio_sec, 1),

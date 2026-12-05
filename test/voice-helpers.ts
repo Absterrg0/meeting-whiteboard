@@ -1,0 +1,97 @@
+import { readFileSync } from "node:fs";
+import { emptyUsage, type AgentRuntime, type StepInput, type StepResult } from "../src/agent/index.js";
+import type { AsrApi, FinalJobView, FinalLine, FinalTrack, UtteranceResult } from "../src/voice/asrClient.js";
+
+/** Mean absolute sample value of 16-bit PCM. */
+export function level(pcm: Buffer): number {
+  const n = Math.floor(pcm.length / 2);
+  let acc = 0;
+  for (let i = 0; i < n; i++) acc += Math.abs(pcm.readInt16LE(i * 2));
+  return n ? acc / n : 0;
+}
+
+/** 20 ms of 16 kHz mono at a constant level: each test speaker has their own level. */
+export function frame(lvl: number): Buffer {
+  const b = Buffer.alloc(640);
+  for (let i = 0; i < 320; i++) b.writeInt16LE(lvl, i * 2);
+  return b;
+}
+
+/**
+ * Stands in for the Python worker. "Transcribes" by measuring the audio: the text says the
+ * speaker's level and the speech length, so a test can check that each line came from the
+ * right speaker's audio. The final pass reads the stored PCM files by path/offset/bytes, which
+ * checks the audio index.
+ */
+export class FakeAsr implements AsrApi {
+  utterances = 0;
+  finalTracks: FinalTrack[] = [];
+  fail = false;
+  private jobs = new Map<string, FinalJobView>();
+
+  async utterance(pcm: Buffer): Promise<UtteranceResult> {
+    if (this.fail) throw new Error("worker down");
+    this.utterances++;
+    const speech = speechOnly(pcm);
+    if (!speech.length) return { text: "", language: null, skipped: true };
+    return { text: `level ${Math.round(level(speech) / 100) * 100} for ${(speech.length / 32000).toFixed(1)} s`, language: "en", skipped: false };
+  }
+
+  async startFinal(tracks: FinalTrack[]): Promise<string> {
+    this.finalTracks = tracks;
+    const lines: FinalLine[] = [];
+    for (const t of tracks) {
+      t.utterances.forEach((u, i) => {
+        const buf = readFileSync(u.path).subarray(u.offset, u.offset + u.bytes);
+        const speech = speechOnly(buf);
+        lines.push({ speaker: t.speaker, utt: i, start: u.start, end: u.start + buf.length / 32000, text: `final level ${Math.round(level(speech) / 100) * 100}`, language: "en" });
+      });
+    }
+    const id = `job${this.jobs.size + 1}`;
+    this.jobs.set(id, { id, status: "done", progress: 1, lines: lines.sort((a, b) => a.start - b.start) });
+    return id;
+  }
+
+  async job(id: string): Promise<FinalJobView> {
+    return this.jobs.get(id) ?? { id, status: "error", progress: 0, error: "unknown job" };
+  }
+
+  async health() {
+    return { ok: true, ready: true, model: "fake", queue: { live: 0, final: 0 }, rss_mb: 0, peak_rss_mb: 0 };
+  }
+}
+
+/** Non-silent samples only (the segmenter fills short pauses with silence). */
+function speechOnly(pcm: Buffer): Buffer {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < pcm.length; i += 2) {
+    const v = pcm.readInt16LE(i);
+    if (v !== 0) out.push(v);
+  }
+  const b = Buffer.alloc(out.length * 2);
+  out.forEach((v, i) => b.writeInt16LE(v, i * 2));
+  return b;
+}
+
+/** An agent that records each new line as a fact, through the real reducer. */
+export function recordingAgent(): AgentRuntime & { calls: number } {
+  const agent = {
+    config: { model: "fake-scribe" },
+    calls: 0,
+    async step(input: StepInput): Promise<StepResult> {
+      let applied = 0;
+      if (input.mode === "batch") {
+        agent.calls++;
+        for (const u of input.fresh) {
+          const r = input.apply({
+            name: "record_item",
+            input: { id: `fact-${u.idx}`, kind: "fact", title: `${u.speaker} spoke`, detail: u.text, status: "accepted", ts: u.ts, quote: u.text },
+          });
+          if (r.ok) applied++;
+        }
+      }
+      return { applied, errors: [], note: "fake", usage: emptyUsage() };
+    },
+  };
+  return agent;
+}

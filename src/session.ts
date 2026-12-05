@@ -264,16 +264,35 @@ export class MeetingSession extends EventEmitter {
     return n;
   }
 
+  /** Lines the scribe has handled (saved in checkpoints so a resumed meeting does not redo them). */
+  processedCount(): number {
+    return this.processed;
+  }
+
   pendingCount(): number {
     return this.transcript.length - this.processed;
   }
 
-  /** Start a live session (no replay): the clock runs in real time from 0. */
-  startLive() {
+  /** Start a live session (no replay): the clock runs in real time from `at` seconds (default 0). */
+  startLive(at = 0) {
     this.mode = "live";
     this.speed = 1;
+    this.clockBase = at;
     this.startClock();
     this.changed();
+  }
+
+  /**
+   * Resume a live meeting from a checkpoint (src/voice): rebuild the state from the event log,
+   * mark the lines the scribe had already handled, and restart the clock at meeting time `at`.
+   * Lines after `processed` are handled on the next turn.
+   */
+  restoreLive(checkpoint: { events: ChangeEvent[]; transcript: Utterance[]; processed: number; at: number }) {
+    this.loadRecorded(checkpoint.events, checkpoint.transcript);
+    this.processed = Math.min(checkpoint.processed, this.transcript.length);
+    this.gatedUpTo = this.processed;
+    this.startLive(checkpoint.at);
+    this.schedule();
   }
 
   /** Replay a transcript against the meeting clock at `speed`x real time. */
