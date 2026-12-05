@@ -27,6 +27,7 @@ export interface ManagerDeps {
   maxConcurrent: number;
   now?: () => number;
   rebuildDoc?: MeetingDeps["rebuildDoc"];
+  summarize?: MeetingDeps["summarize"];
   /** Whether Kakashi may take notes in this channel (src/voice/policy.ts); null = yes. */
   checkChannel?: (guildId: string, channelId: string) => Promise<string | null>;
   /** The voice channel a user is in now (gateway voice states); null = in none. */
@@ -106,6 +107,7 @@ export class MeetingManager {
       log: d.log,
       now: d.now,
       rebuildDoc: d.rebuildDoc,
+      summarize: d.summarize,
       publishing: d.publishing,
     };
   }
@@ -117,6 +119,13 @@ export class MeetingManager {
 
   get(id: string): Meeting | undefined {
     return this.meetings.get(id);
+  }
+
+  /** The meeting in this process with this public slug (the newest, if a slug ever repeated). */
+  bySlug(slug: string): Meeting | undefined {
+    let found: Meeting | undefined;
+    for (const m of this.meetings.values()) if (m.manifest.slug === slug && (!found || m.manifest.startedAt > found.manifest.startedAt)) found = m;
+    return found;
   }
 
   active(): Meeting[] {

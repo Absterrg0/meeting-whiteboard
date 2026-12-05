@@ -9,6 +9,8 @@ import type { Op, OpName, OpInput } from "../../src/core/ops.js";
 import { applyOp } from "../../src/core/reducer.js";
 import { toMarkdown, toMermaid } from "../../src/core/render.js";
 import { emptyState, formatTs, type ChangeEvent, type DocState, type Source, type Utterance } from "../../src/core/types.js";
+import { emptyUsage } from "../../src/agent/llm.js";
+import { summaryMarkdown, type MeetingSummary } from "../../src/agent/summary.js";
 import { newManifest } from "../../src/voice/meeting.js";
 import type { LiveLine, MeetingManifest } from "../../src/voice/types.js";
 
@@ -67,6 +69,19 @@ export function fixtureState(): { state: DocState; events: ChangeEvent[] } {
   return { state, events };
 }
 
+/** The end-of-meeting summary of the fixture meeting, as src/agent/summary.ts writes it. */
+export const FIXTURE_SUMMARY: MeetingSummary = {
+  tldr: "A test of where meeting notes should live. The team chose a private GitHub repo with one Vercel page per meeting behind a long random link, and turned down Notion because everyone would need an account.",
+  topics: [
+    { heading: "Notes storage", points: ["Notion was turned down: it needs an account for everyone.", "Notes go to a private GitHub repo and Vercel builds a static page per meeting."] },
+    { heading: "Access", points: ["Each page has a long random link, the only protection for now."] },
+  ],
+  decisions: ["Keep the notes in a private GitHub repo, with Vercel building a static page per meeting."],
+  actionItems: [{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday" }],
+  openQuestions: ["Whether the notes site needs a login later."],
+  nextSteps: [],
+};
+
 /** Writes the meeting into meetingsDir/<id>/ and returns its manifest. Title: "Test meeting, safe to delete". */
 export function writeFixtureMeeting(meetingsDir: string, opts: { id?: string; startedAt?: Date } = {}): { manifest: MeetingManifest; dir: string } {
   const startedAt = opts.startedAt ?? new Date("2026-12-05T10:00:00Z");
@@ -96,6 +111,8 @@ export function writeFixtureMeeting(meetingsDir: string, opts: { id?: string; st
     "final/events.jsonl": events.map((e) => JSON.stringify(e)).join("\n") + "\n",
     "final/design-doc.md": toMarkdown(state, { events }),
     "final/diagram.mmd": toMermaid(state),
+    "final/summary.md": summaryMarkdown(manifest.title, FIXTURE_SUMMARY),
+    "final/summary.json": JSON.stringify({ model: "anthropic/claude-sonnet-5-5", ...FIXTURE_SUMMARY }, null, 2),
   };
   for (const p of FIXTURE_PEOPLE) {
     files[`audio/${p.userId}/0000.pcm`] = Buffer.alloc(4000, 7);
@@ -110,7 +127,14 @@ export function writeFixtureMeeting(meetingsDir: string, opts: { id?: string; st
     state: join(dir, "final/state.json"),
     events: join(dir, "final/events.jsonl"),
     diagram: join(dir, "final/diagram.mmd"),
+    summary: join(dir, "final/summary.md"),
+    summaryJson: join(dir, "final/summary.json"),
   });
+  const u = (inputTokens: number, outputTokens: number, costUsd: number, calls: number) => ({ ...emptyUsage(), inputTokens, outputTokens, costUsd, calls });
+  manifest.usage = {
+    byRole: { scribe: u(9000, 1200, 0.03, 6), editor: u(5000, 900, 0.001, 3), consolidation: emptyUsage(), review: u(4000, 600, 0.014, 1), decider: emptyUsage(), summary: u(2500, 500, 0.01, 1) },
+    total: u(20500, 3200, 0.055, 11),
+  };
   files["meeting.json"] = JSON.stringify(manifest, null, 2);
   for (const [rel, data] of Object.entries(files)) {
     mkdirSync(join(dir, rel, ".."), { recursive: true });

@@ -32,6 +32,12 @@ export interface AgentConfig {
   checkpointTurns: number;
   checkpointTokens: number;
   contextLines: number;
+  /**
+   * Team vocabulary for the scribe and the editor (src/agent/vocab.ts, rendered): canonical
+   * spellings of names that speech recognition mishears. "" for none (the default; the Discord
+   * service sets it).
+   */
+  vocabulary: string;
 }
 
 function effortFrom(v: string | undefined, fallback: Effort): Effort {
@@ -59,6 +65,7 @@ export function configFromEnv(overrides: Partial<AgentConfig> = {}): AgentConfig
     checkpointTurns: 40,
     checkpointTokens: 60_000,
     contextLines: 30,
+    vocabulary: "",
     ...overrides,
     ...(overrides.model && !overrides.editorModel && !process.env.EDITOR_MODEL ? { editorModel: defaultEditorModel(overrides.model) } : {}),
     ...(overrides.model && !overrides.reviewModel && !process.env.REVIEW_MODEL ? { reviewModel: overrides.model } : {}),
@@ -86,14 +93,14 @@ export class MeetingAgent implements AgentRuntime {
   constructor(public config: AgentConfig = configFromEnv()) {
     this.scribe = new Scribe(config);
     this.reviewer = new Scribe(config);
-    this.editor = new Editor({ model: config.editorModel, effort: config.editorEffort });
+    this.editor = new Editor({ model: config.editorModel, effort: config.editorEffort, vocabulary: config.vocabulary });
     const d = deciderFromEnv();
     this.decider = d ? new Decider(d) : null;
     if (this.decider) this.decide = (state, transcript, fresh, signal) => this.decider!.triage(state, transcript, fresh, signal);
   }
   decide?: AgentRuntime["decide"];
   step(input: StepInput): Promise<StepResult> {
-    if (input.mode === "consolidate" || input.mode === "review") return this.reviewer.step(input);
+    if (input.mode === "consolidate" || input.mode === "review" || input.mode === "final") return this.reviewer.step(input);
     return this.scribe.step(input);
   }
   edit(input: EditInput): Promise<StepResult> {

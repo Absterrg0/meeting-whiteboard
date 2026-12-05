@@ -155,5 +155,6 @@ export const STATUS_LABEL: Record<TopicStatus, string> = {
   tentative: "Tentative",
   open: "Open",
   discussing: "Discussing",
+  context: "Context",
   closed: "Closed",
 };

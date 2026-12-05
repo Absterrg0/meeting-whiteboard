@@ -71,7 +71,7 @@ describe("what gets published", () => {
     const root = mkdtempSync(join(tmpdir(), "pub-files-"));
     const { manifest, dir } = writeFixtureMeeting(root);
     const files = publicFiles("final", sourceOf(dir, manifest), INFO, NOW);
-    expect(files.map((f) => f.path).sort()).toEqual(["diagram.mmd", "doc.md", "events.json", "meta.json", "state.json", "transcript.json", "transcript.md"]);
+    expect(files.map((f) => f.path).sort()).toEqual(["diagram.mmd", "doc.md", "events.json", "meta.json", "state.json", "summary.json", "summary.md", "transcript.json", "transcript.md"]);
 
     const all = files.map(text).join("\n");
     for (const id of [FIXTURE_GUILD, FIXTURE_CHANNEL, ...FIXTURE_PEOPLE.map((p) => p.userId)]) expect(all).not.toContain(id);
@@ -124,6 +124,23 @@ describe("what gets published", () => {
     }
   });
 
+  it("final: the summary (markdown and structured) and the meeting's total cost in meta.json", () => {
+    const root = mkdtempSync(join(tmpdir(), "pub-files-"));
+    const { manifest, dir } = writeFixtureMeeting(root);
+    const files = publicFiles("final", sourceOf(dir, manifest), INFO, NOW);
+    const meta = JSON.parse(text(files.find((f) => f.path === "meta.json")!)) as PublicMeta;
+    expect(meta.files.summary).toBe(true);
+    expect(meta.usage).toEqual({ costUsd: 0.055, calls: 11, inputTokens: 20500, outputTokens: 3200, cacheReadTokens: 0, cacheWriteTokens: 0 });
+    const summary = JSON.parse(text(files.find((f) => f.path === "summary.json")!));
+    expect(summary.tldr).toMatch(/private GitHub repo/);
+    expect(summary.actionItems).toEqual([{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday" }]);
+    const md = text(files.find((f) => f.path === "summary.md")!);
+    expect(md).toContain("## TL;DR");
+    expect(md).toContain("- [ ] **Meera**: Check the Vercel deploy limits (due Friday)");
+    // Per-role usage stays on the server (GET /meetings/:id); the page only gets the total.
+    expect(files.map(text).join("\n")).not.toContain("byRole");
+  });
+
   it("started: meta.json only, status recording", () => {
     const root = mkdtempSync(join(tmpdir(), "pub-files-"));
     const { manifest, dir } = writeFixtureMeeting(root);
@@ -133,13 +150,14 @@ describe("what gets published", () => {
     expect(files.map((f) => f.path)).toEqual(["meta.json"]);
     const meta = JSON.parse(text(files[0]!)) as PublicMeta;
     expect(meta).toMatchObject({ status: "recording", endedAt: null, durationSec: null, lines: 0, speakers: ["Asha", "Ravi", "Meera"] });
-    expect(meta.files).toEqual({ doc: false, state: false, events: false, diagram: false, transcript: false });
+    expect(meta.files).toEqual({ doc: false, state: false, events: false, diagram: false, transcript: false, summary: false });
+    expect(meta.usage).toBeNull();
   });
 
   it("final without a doc: transcript only, with the reason", () => {
     const root = mkdtempSync(join(tmpdir(), "pub-files-"));
     const { manifest, dir } = writeFixtureMeeting(root);
-    for (const f of ["final/state.json", "final/design-doc.md", "final/events.jsonl", "final/diagram.mmd", "state.json"]) rmSync(join(dir, f));
+    for (const f of ["final/state.json", "final/design-doc.md", "final/events.jsonl", "final/diagram.mmd", "final/summary.md", "final/summary.json", "state.json"]) rmSync(join(dir, f));
     manifest.outputs.docNote = "no API key for anthropic";
     const files = publicFiles("final", sourceOf(dir, manifest), INFO, NOW);
     expect(files.map((f) => f.path).sort()).toEqual(["meta.json", "transcript.json", "transcript.md"]);
@@ -328,7 +346,7 @@ describe("Publisher (real git, local bare remote)", () => {
     expect(tree).toContain("site/assets/viewer-2.js");
     expect(tree).not.toContain("site/assets/viewer-1.js");
     expect(tree.filter((f) => f.startsWith(`meetings/${slug}/`)).sort()).toEqual(
-      ["diagram.mmd", "doc.md", "events.json", "meta.json", "state.json", "transcript.json", "transcript.md"].map((f) => `meetings/${slug}/${f}`),
+      ["diagram.mmd", "doc.md", "events.json", "meta.json", "state.json", "summary.json", "summary.md", "transcript.json", "transcript.md"].map((f) => `meetings/${slug}/${f}`),
     );
     expect(tree.some((f) => /\.pcm$|audio\//.test(f))).toBe(false);
     expect(sh(remote, "log", "--format=%s", "main").trim().split("\n")).toEqual(["Meeting 2026-12-05: notes", "hand edit", "Meeting 2026-12-05: recording started"]);

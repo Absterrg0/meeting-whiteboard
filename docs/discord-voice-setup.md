@@ -151,7 +151,7 @@ PUBLIC_MEETINGS_BASE_URL=https://<project>.vercel.app
 
 How the container pushes: the image has git, openssh-client, an ssh config (`docker/publish-ssh.conf`) and GitHub's host keys (`docker/github_known_hosts`, fingerprints checked against GitHub's published ones). Compose mounts only the deploy key, read-only. The key has write access to the meetings repo and nothing else. The service keeps its clone at `/data/publish/meetings` on the data volume.
 
-What a meeting's directory holds: `meta.json` (title, channel name, start and end, speakers' display names, duration, models), `doc.md`, `state.json`, `events.json` (without the raw operation inputs), `diagram.mmd`, `transcript.json` and `transcript.md`. Never audio, Discord IDs, tokens or server paths; an ID or a path that shows up in what people said is replaced with `[id]` or `[path]`.
+What a meeting's directory holds: `meta.json` (title, channel name, start and end, speakers' display names, duration, models, the meeting's total model cost), `doc.md`, `state.json`, `events.json` (without the raw operation inputs), `diagram.mmd`, `transcript.json`, `transcript.md`, and, once the summary is written, `summary.md` and `summary.json`. Never audio, Discord IDs, tokens or server paths; an ID or a path that shows up in what people said is replaced with `[id]` or `[path]`.
 
 Each push runs in the background, one at a time: fetch, reset to `origin/main`, write `meetings/<slug>/` and the site kit, commit, `pull --rebase`, push. A failed attempt is retried after 2 s, 10 s, 30 s, 2 min, 5 min and 10 min; then the error goes into the meeting's `published.lastError`. A recording never waits for a push. After a restart, finished meetings of the last 7 days whose final notes were not pushed are pushed again.
 
@@ -159,6 +159,36 @@ Each push runs in the background, one at a time: fetch, reset to `origin/main`, 
 
 The site: `share/` in this repo is the site kit. `pnpm share:build` bundles the viewer (`web/src/share`, the whiteboard's own Doc and Diagram components, read-only) and assembles `dist-share/kit/`. The publisher copies the kit into the meetings repo on each push, in the same commit, so a new image updates the site with the next meeting. In the meetings repo, `npm run build` runs `site/build.mjs`, which has no dependencies and writes `dist/`.
 
+The page has three tabs: Summary, Whiteboard and Transcript. Summary is the default once the notes are final and a summary exists; during a call the page opens on the whiteboard.
+
 Vercel project settings: Framework Preset "Other", Root Directory empty (the repo root), Build Command `npm run build`, Output Directory `dist`, Install Command `npm install`, Node.js 22.x. `vercel.json` in the repo sets the same, plus `cleanUrls`, `trailingSlash` and the `X-Robots-Tag: noindex, nofollow` and `Referrer-Policy: no-referrer` headers.
 
 To try it without a call: `pnpm share:build && pnpm publish:fixture -- --remote <remote> --clone /tmp/meetings-clone` pushes a fixture meeting titled "Test meeting, safe to delete". To remove a meeting, delete `meetings/<slug>/` in the repo and push.
+
+## 9. Live view on the meetings site
+
+While a call runs, the meeting page can show the whiteboard and the transcript as they grow. The page polls the site's own function at `/api/live/<slug>.json` every 3 s. The `.json` matters: `trailingSlash` in `vercel.json` redirects a path without an extension to `<path>/`, and Vercel's route for the function does not match that. The function asks the service for `GET /live/<slug>` through the sandbox's private port URL. The service answers only while that meeting is joining, recording or finalizing; any other slug gets `404`. The page stops polling when the meeting ends, or after 4 hours, and reloads once the final notes are deployed.
+
+The function and the service share a secret that is separate from `MEETING_SECRET`. With it, the site can read live notes and nothing else: it cannot start, stop or list meetings.
+
+1. Generate the secret: `openssl rand -hex 32`.
+2. In the sandbox's `.env`, add `LIVE_SECRET=<value>`, then `sudo docker compose up -d`. `/health` shows `live: {enabled: true}`.
+3. In the Vercel project (Settings, Environment Variables, Production), add:
+   - `KAKASHI_LIVE_URL`: the sandbox's private port URL for 8790 with its token, for example `https://8790-sbx-<id>.sb.mtm.sh/?token=<token>`. The function keeps the query and sets the path to `/live/<slug>`.
+   - `KAKASHI_LIVE_SECRET`: the same value as `LIVE_SECRET`.
+4. Redeploy the site, or wait for the next meeting's push.
+
+Without these, the function answers `503` and the page shows the "recording in progress" page as before. A request to the private port URL wakes a paused sandbox, so a viewer's page keeps the sandbox awake during the call, like the keepalive.
+
+What the function does: it accepts only `GET` and a slug of the form `YYYY-MM-DD-` plus 24 lowercase letters or digits. It forwards `X-Live-Secret` and a valid `If-None-Match`, waits at most 20 s, follows at most two redirects on the same origin, and answers with `Cache-Control: no-store`. Its errors are generic (`502 live view unavailable`, `504`), so neither the URL nor the secret reaches the browser.
+
+What the service returns: `{version, status, title, channel, startedAt, elapsedSec, speakers, state, events, transcript}`, with speakers' display names only and the same redaction as the published files. No Discord IDs, audio or server paths. `version` changes whenever the doc or the transcript does; an unchanged meeting answers `304`.
+
+## 10. Summary, vocabulary and cost
+
+**Summary.** After the final pass, one call to `SUMMARY_MODEL` (default `anthropic/claude-sonnet-5-5`, effort `SUMMARY_EFFORT=low`) writes the summary: a TL;DR, key points under topic headings, decisions, action items, open questions and next steps. It is in plain English even when the call was in Hindi or mixed. An owner who neither spoke nor was named in the call is dropped, and so is a due date that was never said. A failed summary call does not fail the meeting. `SUMMARY_MODEL=off` turns it off.
+
+**Vocabulary.** `config/vocabulary.txt` lists the team's names, one per line, with the forms Whisper tends to produce: `OpenClaw = open-claw | open claw`. `VOCAB` in `.env` adds terms ahead of the file's, separated by commas or semicolons. Whisper gets the terms as hotwords. The scribe, the editor and the summary get them as canonical spellings, with the misheard forms. Whisper sometimes copies the prompt into its output on silence; the worker removes a leading run of three or more vocabulary terms from a line.
+
+**Cost.** Each meeting records its model spend per role: `scribe`, `editor`, `consolidation`, `review` (the final correction pass), `decider` and `summary`. `GET /meetings/:id` has it as `usage: {byRole, total}`, each with `calls`, `inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens` and `costUsd`. The manifest in the sink has the same, and the published `meta.json` has the total.
+

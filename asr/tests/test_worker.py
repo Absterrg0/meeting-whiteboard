@@ -12,7 +12,7 @@ from meeting_asr.engine import ChunkBuilder, Span, clean_segments, collapse_repe
 from meeting_asr.jobs import FINAL, LIVE, WorkQueue
 from meeting_asr.presets import SAMPLE_RATE
 from meeting_asr.server import App, serve
-from meeting_asr.vocab import MAX_PROMPT_CHARS, parse_vocabulary
+from meeting_asr.vocab import MAX_PROMPT_CHARS, load_vocabulary, parse_vocabulary, strip_leak
 
 
 # ---------- vocabulary ----------
@@ -32,6 +32,36 @@ def test_vocabulary_context_is_capped_at_a_word_boundary():
     assert p.startswith("base ")
     assert len(p) <= MAX_PROMPT_CHARS and len(p) <= len("base ") + 150
     assert "  " not in p and not p.endswith(" ")
+
+
+def test_vocabulary_misheard_forms_and_env_terms():
+    v = parse_vocabulary("OpenClaw = open-claw | open claw\nT3 Code\nKurama\n", extra="hp-2, Codex = codec; kurama")
+    # VOCAB terms come first (inside the hotword cap); misheard forms never reach Whisper.
+    assert v.terms == ["hp-2", "Codex", "kurama", "OpenClaw", "T3 Code"]
+    assert "open-claw" not in v.hotwords and "codec" not in v.hotwords
+
+
+def test_load_vocabulary_reads_vocab_env(tmp_path, monkeypatch):
+    f = tmp_path / "v.txt"
+    f.write_text("prompt: hello\nKurama\n", encoding="utf-8")
+    monkeypatch.setenv("VOCAB", "OpenClaw")
+    v = load_vocabulary(str(f))
+    assert v.terms == ["OpenClaw", "Kurama"] and v.prompt == "hello"
+    monkeypatch.delenv("VOCAB")
+    assert load_vocabulary(str(tmp_path / "missing.txt")).terms == []
+
+
+def test_strip_leak_removes_copied_prompt_text_only():
+    v = parse_vocabulary("prompt: KNOWIDEA team call. We talk about Kurama today.\nOpenClaw\nKurama\nKakashi\nT3 Code\n")
+    # A run of hotwords at the start is the prompt leaking.
+    assert strip_leak("OpenClaw, Kurama, Kakashi, T3 Code. So the agent box is up.", v) == "So the agent box is up."
+    assert strip_leak("OpenClaw, Kurama, Kakashi", v) == ""
+    # The prompt's first words copied in front of the line.
+    assert strip_leak("KNOWIDEA team call. We talk about the deploy.", v) == "the deploy."
+    # Real speech that names a term or two is kept.
+    assert strip_leak("OpenClaw and Kurama talk to Kakashi.", v) == "OpenClaw and Kurama talk to Kakashi."
+    assert strip_leak("Kurama, Kakashi are both bots.", v) == "Kurama, Kakashi are both bots."
+    assert strip_leak("KNOWIDEA team is great", v) == "KNOWIDEA team is great"
 
 
 def test_vocabulary_without_prompt_uses_terms():

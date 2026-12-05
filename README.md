@@ -5,7 +5,7 @@ An agent that joins a technical meeting and keeps a design doc and an architectu
 It takes the meeting as it happens: a transcript replayed in real time (any common export format), your microphone or a meeting tab's audio, or a bot that joins a Zoom / Google Meet / Teams call. From that it maintains:
 
 - a **design doc organised by topic**: a summary, requirements and constraints, the architecture, then one section per question the meeting worked on ("Delivery queue", "Secret storage"), each with its current answer and reason, open points, owners, and what was considered and turned down or replaced; plus open questions, action items and a changelog;
-- a **diagram** (Mermaid) of the design the team agreed on, with undecided parts drawn as TBD and rejected options never shown;
+- a **diagram** (Mermaid) of the design the team agreed on, with undecided parts drawn as TBD, the system as it exists today in its own style, and rejected options never shown;
 - an **audit trail**: every change is an event tied to the line that caused it, with a verbatim quote.
 
 ## Quick start
@@ -128,8 +128,9 @@ Diagram components and edges carry a **basis**: the item ids that put them in th
 |---|---|
 | an accepted or tentative decision (decisions dominate other kinds) | shown |
 | ...and an open question about what it is ("which store?") | shown dashed as TBD |
+| accepted facts about today's system, and no rejected or superseded decision | shown solid in a separate "exists today" style |
 | only proposals | hidden (greyed under "show proposals") |
-| only rejected / superseded items, or only facts about today's system | gone |
+| any rejected or superseded decision and no live one, or nothing else | gone |
 
 ### The rules the scribe applies
 

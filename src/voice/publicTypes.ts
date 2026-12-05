@@ -21,9 +21,21 @@ export interface PublicMeta {
   /** Why there is no doc (no model key, nothing said), or null. */
   docNote: string | null;
   lines: number;
-  /** Which of the optional files exist next to meta.json. */
-  files: { doc: boolean; state: boolean; events: boolean; diagram: boolean; transcript: boolean };
+  /** Which of the optional files exist next to meta.json (summary: absent before summaries existed). */
+  files: { doc: boolean; state: boolean; events: boolean; diagram: boolean; transcript: boolean; summary?: boolean };
+  /** What the meeting's model calls cost in total (final page only; absent before cost logging). */
+  usage?: { costUsd: number; calls: number; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number } | null;
   publishedAt: string;
+}
+
+/** meetings/<slug>/summary.json: the end-of-meeting summary (src/agent/summary.ts). */
+export interface PublicSummary {
+  tldr: string;
+  topics: { heading: string; points: string[] }[];
+  decisions: string[];
+  actionItems: { task: string; owner: string | null; due: string | null }[];
+  openQuestions: string[];
+  nextSteps: string[];
 }
 
 /** One line of meetings/<slug>/transcript.json: no user IDs, no audio references. */
@@ -58,4 +70,28 @@ export interface ShareData {
   transcript: PublicLine[];
   /** The doc as markdown, or null. */
   doc: string | null;
+  /** The end-of-meeting summary, or null (absent in pages built before summaries). */
+  summary?: PublicSummary | null;
+  /** summary.md, for pages without summary.json. */
+  summaryMd?: string | null;
+}
+
+/**
+ * GET /live/<slug> on the meeting service, and the site's /api/live/<slug>: the meeting while it
+ * is recording, in the shapes the viewer already renders. No user IDs, audio or server paths.
+ */
+export interface PublicLive {
+  /** Changes whenever the content does; send it back as If-None-Match: "<version>" to get a 304. */
+  version: number;
+  status: "joining" | "recording" | "finalizing";
+  title: string;
+  channel: string | null;
+  startedAt: string;
+  /** Meeting seconds so far. */
+  elapsedSec: number;
+  speakers: string[];
+  /** The live doc state (src/core/types DocState). */
+  state: unknown;
+  events: PublicEvent[];
+  transcript: PublicLine[];
 }

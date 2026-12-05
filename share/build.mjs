@@ -3,8 +3,11 @@
  * Builds the meeting notes site into dist/. No dependencies: Vercel runs `npm install` and
  * `npm run build` (which is `node site/build.mjs`).
  *
- *   meetings/<slug>/meta.json, doc.md, state.json, events.json, transcript.json, transcript.md
- *     -> dist/m/<slug>/index.html, plus doc.md and transcript.md for download
+ *   meetings/<slug>/meta.json, summary.json, summary.md, doc.md, state.json, events.json,
+ *   transcript.json, transcript.md
+ *     -> dist/m/<slug>/index.html, plus summary.md, doc.md and transcript.md for download
+ *   api/live/[slug].js is a Vercel function next to this build (the live view while recording);
+ *   Vercel finds it in api/ by itself, and this build leaves it alone.
  *   site/viewer.json, site/assets/*  -> dist/assets/*  (the viewer, bundled by meeting-whiteboard)
  *   dist/index.html and dist/404.html say what the site is and list nothing.
  *
@@ -115,13 +118,14 @@ function notFoundPage() {
   return shell({ title: "Not found", body: `<main class="plain"><h1>Not found</h1><p class="sub">There is no page at this address.</p></main>` });
 }
 
-/** The page without its script: header, status, doc as text, transcript. */
+/** The page without its script: header, status, summary and doc as text, transcript. */
 function plainMeeting(data) {
-  const { meta, transcript, doc } = data;
+  const { meta, transcript, doc, summaryMd } = data;
   const bits = [meta.channel ? `#${esc(meta.channel)}` : "", esc(when(meta.startedAt)), esc(duration(meta.durationSec) ?? ""), meta.speakers.length ? esc(meta.speakers.join(", ")) : ""].filter(Boolean);
   const out = [`<main class="plain">`, `<h1>${esc(meta.title)}</h1>`, `<p class="sub">${bits.join(" · ")}</p>`];
   if (meta.status === "recording") out.push(`<p><span class="badge rec">Recording in progress</span></p><p class="sub">The notes and the transcript appear here when the meeting ends.</p>`);
   if (meta.status === "failed") out.push(`<p><span class="badge">Incomplete</span></p>`);
+  if (summaryMd) out.push(`<h2>Summary</h2>`, `<pre>${esc(summaryMd)}</pre>`);
   if (doc) out.push(`<h2>Notes</h2>`, `<pre>${esc(doc)}</pre>`);
   else if (meta.docNote) out.push(`<p class="sub">No notes: ${esc(meta.docNote)}.</p>`);
   if (transcript.length) {
@@ -162,11 +166,13 @@ export function build({ root = resolve(dirname(fileURLToPath(import.meta.url)), 
       events: readJson(join(src, "events.json")),
       transcript: readJson(join(src, "transcript.json")) ?? [],
       doc: readText(join(src, "doc.md")),
+      summary: readJson(join(src, "summary.json")),
+      summaryMd: readText(join(src, "summary.md")),
     };
     const target = join(out, "m", slug);
     mkdirSync(target, { recursive: true });
     writeFileSync(join(target, "index.html"), meetingPage(data, viewer));
-    for (const f of ["doc.md", "transcript.md"]) if (existsSync(join(src, f))) copyFileSync(join(src, f), join(target, f));
+    for (const f of ["summary.md", "doc.md", "transcript.md"]) if (existsSync(join(src, f))) copyFileSync(join(src, f), join(target, f));
     pages.push(slug);
   }
   return { out, pages, viewer: !!viewer };

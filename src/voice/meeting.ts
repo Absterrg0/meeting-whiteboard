@@ -6,24 +6,27 @@
  *     utterance audio ──▶ ASR worker (live preset) ──▶ line ──▶ MeetingSession.addUtterance
  *   every checkpointMs: transcript, events, state, doc, new audio files, manifest ──▶ sink
  *   channel empty for emptyTimeoutMs, or stop(): leave ──▶ final ASR pass over all audio
- *     ──▶ final/transcript.jsonl ──▶ doc rebuilt from it (runHeadless) ──▶ final/ outputs
+ *     ──▶ final/transcript.jsonl ──▶ the live record corrected against it (runFinalCorrection)
+ *     ──▶ final/ outputs ──▶ summary (one model call) ──▶ final/summary.md, summary.json
  *
  * The session, scribe, editor and reducer are the existing ones (src/session.ts, src/agent,
  * src/core); this class only feeds them lines and decides when things happen.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { emptyUsage, type AgentRuntime } from "../agent/index.js";
+import { emptyUsage, mergeUsage, type AgentRuntime, type Usage } from "../agent/index.js";
+import type { SummaryInput, SummaryResult } from "../agent/summary.js";
 import { toMermaid } from "../core/render.js";
-import { formatTs, type ChangeEvent, type Utterance } from "../core/types.js";
-import { MeetingSession, runHeadless } from "../session.js";
+import { formatTs, type ChangeEvent, type DocState, type Utterance } from "../core/types.js";
+import { MeetingSession, runFinalCorrection, runHeadless } from "../session.js";
 import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
-import { emptyPublishState, newSlug, publicFiles, type MeetingPublishing, type PublishKind } from "./publish.js";
+import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind } from "./publish.js";
+import type { PublicLive } from "./publicTypes.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
-import type { AudioIndexEntry, LiveLine, MeetingManifest, MeetingOutputs, MeetingStatus } from "./types.js";
+import { USAGE_ROLES, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
 
 export interface MeetingConfig {
   checkpointMs: number;
@@ -56,6 +59,14 @@ export interface RebuildResult {
   state: string;
   events: string;
   diagram: string;
+  /** What the final pass's model calls cost, by role. */
+  usage?: Partial<Record<UsageRole, Usage>>;
+}
+
+/** The live record at the end of the call: what the final pass starts from. */
+export interface LiveRecord {
+  events: ChangeEvent[];
+  transcript: Utterance[];
 }
 
 export interface MeetingDeps {
@@ -71,8 +82,13 @@ export interface MeetingDeps {
   config: MeetingConfig;
   log: Logger;
   now?: () => number;
-  /** Rebuild the doc from the final transcript (default: runHeadless with a fresh agent). */
-  rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime) => Promise<RebuildResult>;
+  /**
+   * The doc from the final transcript. Default: the live record corrected against it
+   * (runFinalCorrection), or a headless run from scratch when the live pass recorded nothing.
+   */
+  rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime, live: LiveRecord) => Promise<RebuildResult>;
+  /** Writes the end-of-meeting summary; null or absent = no summary. */
+  summarize?: ((input: SummaryInput) => Promise<SummaryResult>) | null;
   /** Push the start page and the final notes to the meetings repo; null or absent = off. */
   publishing?: MeetingPublishing | null;
 }
@@ -125,8 +141,27 @@ function outputsFor(dir: string): MeetingOutputs {
     state: null,
     events: null,
     diagram: null,
+    summary: null,
+    summaryJson: null,
     docNote: null,
   };
+}
+
+function emptyRoles(): Record<UsageRole, Usage> {
+  return Object.fromEntries(USAGE_ROLES.map((r) => [r, emptyUsage()])) as Record<UsageRole, Usage>;
+}
+
+/** Adds per-role usage to a running total (unknown roles count as review). */
+function addRoles(into: Record<UsageRole, Usage>, add: Partial<Record<string, Usage>> | undefined) {
+  for (const [role, u] of Object.entries(add ?? {})) {
+    if (!u) continue;
+    const r = (USAGE_ROLES as readonly string[]).includes(role) ? (role as UsageRole) : "review";
+    into[r] = mergeUsage(into[r], u);
+  }
+}
+
+function round6(u: Usage): Usage {
+  return { ...u, costUsd: Math.round(u.costUsd * 1e6) / 1e6 };
 }
 
 export class Meeting {
@@ -151,6 +186,13 @@ export class Meeting {
   private liveFailures = 0;
   private now: () => number;
   private log: Logger;
+  /** Spend before this process (from the manifest of a restored meeting), by role. */
+  private usageCarry: Record<UsageRole, Usage> = emptyRoles();
+  /** Spend of the final pass and the summary. */
+  private finalUsage: Record<UsageRole, Usage> = emptyRoles();
+  /** The live view's version and what it was computed from. */
+  private liveVersion = 0;
+  private liveSig = "";
 
   constructor(
     private deps: MeetingDeps,
@@ -161,7 +203,43 @@ export class Meeting {
     this.now = deps.now ?? Date.now;
     this.log = (level, msg) => deps.log(level, `[${manifest.id}] ${msg}`);
     mkdirSync(this.dir, { recursive: true });
+    addRoles(this.usageCarry, manifest.usage?.byRole);
     this.session = this.newSession();
+  }
+
+  /** Token usage and estimated USD per role, live pass + final pass + summary. */
+  usage(): MeetingUsage {
+    const byRole = emptyRoles();
+    addRoles(byRole, this.usageCarry);
+    addRoles(byRole, this.session.usageByRole);
+    addRoles(byRole, this.finalUsage);
+    let total = emptyUsage();
+    for (const r of USAGE_ROLES) total = mergeUsage(total, byRole[r]);
+    for (const r of USAGE_ROLES) byRole[r] = round6(byRole[r]);
+    return { byRole, total: round6(total) };
+  }
+
+  /**
+   * The meeting for the site's live view (GET /live/<slug>), or null once it is over. The version
+   * moves on whenever the status, the transcript or the event log changes; it is a wall-clock
+   * millisecond count, so it also moves on across a restart.
+   */
+  live(): PublicLive | null {
+    const st = this.manifest.status;
+    if (st !== "joining" && st !== "recording" && st !== "finalizing") return null;
+    const sig = `${st}|${this.lines.length}|${this.session.transcript.length}|${this.session.events.length}`;
+    if (sig !== this.liveSig) {
+      this.liveSig = sig;
+      this.liveVersion = Math.max(this.liveVersion + 1, this.now());
+    }
+    return publicLive({
+      manifest: this.manifest,
+      lines: this.lines,
+      state: this.session.state,
+      events: this.session.events,
+      version: this.liveVersion,
+      elapsedSec: this.manifest.endedAt ? (Date.parse(this.manifest.endedAt) - Date.parse(this.manifest.startedAt)) / 1000 : this.meetingSec(),
+    });
   }
 
   private newSession(): MeetingSession {
@@ -478,12 +556,13 @@ export class Meeting {
     files.push({ path: "events.jsonl", data: this.session.events.map((e) => JSON.stringify(e)).join("\n") + (this.session.events.length ? "\n" : "") });
     files.push({ path: "state.json", data: JSON.stringify(this.session.state, null, 2) });
     files.push({ path: "design-doc.md", data: this.session.markdown() });
-    for (const f of ["final/transcript.jsonl", "final/transcript.md", "final/design-doc.md", "final/state.json", "final/events.jsonl", "final/diagram.mmd"]) {
+    for (const f of ["final/transcript.jsonl", "final/transcript.md", "final/design-doc.md", "final/state.json", "final/events.jsonl", "final/diagram.mmd", "final/summary.md", "final/summary.json"]) {
       const abs = join(this.dir, safeRelPath(f));
       if (existsSync(abs)) files.push({ path: f, data: readFileSync(abs) });
     }
     this.manifest.checkpoint = { seq, at: new Date(this.now()).toISOString(), meetingSec: Math.round(this.meetingSec()) };
     this.manifest.processed = this.session.processedCount();
+    this.manifest.usage = this.usage();
     const manifest = JSON.stringify(this.manifest, null, 2);
     files.push({ path: MANIFEST, data: manifest });
     writeFileSync(join(this.dir, MANIFEST), manifest);
@@ -563,16 +642,26 @@ export class Meeting {
       this.manifest.final!.progress = 1;
 
       const agent = this.deps.agent();
+      const utterances = merged.map((l, idx) => toUtterance(l, idx));
       if (!agent) {
         this.manifest.outputs.docNote = this.deps.agentNote ?? "no model configured";
       } else if (!merged.length) {
         this.manifest.outputs.docNote = "nothing was said";
       } else {
-        const utterances = merged.map((l, idx) => toUtterance(l, idx));
         const rebuild = this.deps.rebuildDoc ?? defaultRebuild;
-        const r = await rebuild(utterances, dir, this.manifest.title, agent);
-        Object.assign(this.manifest.outputs, { doc: r.doc, state: r.state, events: r.events, diagram: r.diagram, docNote: null });
+        const live: LiveRecord = { events: this.session.events, transcript: this.session.transcript };
+        try {
+          const r = await rebuild(utterances, dir, this.manifest.title, agent, live);
+          addRoles(this.finalUsage, r.usage);
+          Object.assign(this.manifest.outputs, { doc: r.doc, state: r.state, events: r.events, diagram: r.diagram, docNote: null });
+        } catch (e) {
+          // The live record is still good: publish it rather than nothing.
+          this.log("warn", `final correction failed, keeping the live notes: ${(e as Error).message}`);
+          const r = writeOutputs(dir, this.session.state, this.session.events, this.session.markdown());
+          Object.assign(this.manifest.outputs, { ...r, docNote: `the final correction failed (${(e as Error).message}); these are the notes taken live` });
+        }
       }
+      if (this.deps.summarize && merged.length) await this.writeSummary(dir, utterances);
       this.manifest.status = "done";
       this.manifest.final!.finishedAt = new Date(this.now()).toISOString();
       this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}`);
@@ -584,6 +673,29 @@ export class Meeting {
       this.session.dispose();
       await this.checkpoint(this.manifest.status === "done" ? "final outputs" : "final pass failed").catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
       this.publish("final");
+    }
+  }
+
+  /** The end-of-meeting summary from the final transcript and the final doc. A failure only logs. */
+  private async writeSummary(dir: string, transcript: Utterance[]): Promise<void> {
+    const statePath = this.manifest.outputs.state;
+    let state: DocState | null = null;
+    try {
+      state = statePath ? (JSON.parse(readFileSync(statePath, "utf8")) as DocState) : null;
+    } catch {
+      state = null;
+    }
+    const title = state?.meeting.title?.trim() || this.manifest.title;
+    try {
+      const r = await this.deps.summarize!({ title, transcript, state });
+      addRoles(this.finalUsage, { summary: r.usage });
+      writeFileSync(join(dir, "summary.md"), r.markdown);
+      writeFileSync(join(dir, "summary.json"), JSON.stringify({ model: r.model, ...r.summary }, null, 2));
+      this.manifest.outputs.summary = join(dir, "summary.md");
+      this.manifest.outputs.summaryJson = join(dir, "summary.json");
+      this.log("info", `summary written (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+    } catch (e) {
+      this.log("warn", `summary failed: ${(e as Error).message}`);
     }
   }
 
@@ -676,6 +788,7 @@ export class Meeting {
       resumes: m.resumes,
       final: m.final,
       outputs: m.outputs,
+      usage: this.usage(),
       shareUrl: this.shareUrl(),
       published: m.published ?? null,
       error: m.error,
@@ -685,8 +798,18 @@ export class Meeting {
 
 function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {
   if (!o) return {};
-  const { transcript, transcriptText, doc, state, events, diagram, docNote } = o;
-  return { transcript, transcriptText, doc, state, events, diagram, docNote };
+  const { transcript, transcriptText, doc, state, events, diagram, summary, summaryJson, docNote } = o;
+  return { transcript, transcriptText, doc, state, events, diagram, summary: summary ?? null, summaryJson: summaryJson ?? null, docNote };
+}
+
+/** final/ outputs from a state and its event log. */
+function writeOutputs(dir: string, state: DocState, events: ChangeEvent[], markdown: string): Pick<RebuildResult, "doc" | "state" | "events" | "diagram"> {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "design-doc.md"), markdown);
+  writeFileSync(join(dir, "state.json"), JSON.stringify(state, null, 2));
+  writeFileSync(join(dir, "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + (events.length ? "\n" : ""));
+  writeFileSync(join(dir, "diagram.mmd"), toMermaid(state));
+  return { doc: join(dir, "design-doc.md"), state: join(dir, "state.json"), events: join(dir, "events.jsonl"), diagram: join(dir, "diagram.mmd") };
 }
 
 function readText(path: string): string | null {
@@ -715,14 +838,23 @@ export function transcriptMarkdown(m: MeetingManifest, lines: LiveLine[]): strin
   return head.concat(lines.map((l) => `**${formatTs(l.t)} ${l.speaker}:** ${l.text}`), "").join("\n");
 }
 
-/** The default rebuild: a headless run of the same agent over the final transcript. */
-async function defaultRebuild(utterances: Utterance[], dir: string, title: string, agent: AgentRuntime): Promise<RebuildResult> {
-  // runHeadless writes design-doc.md, state.json and events.jsonl to <outDir>/<id> = dir.
-  const s = await runHeadless(utterances, { agent, outDir: dirname(dir), id: "final", title });
-  const diagram = join(dir, "diagram.mmd");
-  writeFileSync(diagram, toMermaid(s.state));
-  writeFileSync(join(dir, "design-doc.md"), s.markdown());
-  return { doc: join(dir, "design-doc.md"), state: join(dir, "state.json"), events: join(dir, "events.jsonl"), diagram };
+/**
+ * The default final pass. When the live pass recorded something, its record is the starting
+ * point: it is corrected against the final transcript (runFinalCorrection), so nothing the live
+ * pass had is lost to a rebuild that read the call differently. When it recorded nothing (no
+ * model during the call, or live transcription failed throughout), the doc is built from the
+ * final transcript with a headless run of the same agent.
+ */
+export async function defaultRebuild(utterances: Utterance[], dir: string, title: string, agent: AgentRuntime, live?: LiveRecord): Promise<RebuildResult> {
+  const fromLive = !!live && live.events.some((e) => e.source === "agent" && !e.reverted);
+  // Both write design-doc.md, state.json and events.jsonl to <outDir>/<id> = dir.
+  const s = fromLive
+    ? await runFinalCorrection(live!, utterances, { agent, outDir: dirname(dir), id: "final", title })
+    : await runHeadless(utterances, { agent, outDir: dirname(dir), id: "final", title });
+  const r = writeOutputs(dir, s.state, s.events, s.markdown());
+  const usage = { ...s.usageByRole };
+  s.dispose();
+  return { ...r, usage };
 }
 
 export { BYTES_PER_SEC };

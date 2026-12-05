@@ -1,16 +1,22 @@
 /**
- * The published meeting page: the live whiteboard's Doc and Diagram, read-only, over the data the
- * site build embeds (src/voice/publicTypes.ts ShareData). Without a doc state it renders the
- * markdown doc, or says why there are no notes. The transcript is at the end, collapsible.
+ * The published meeting page, in three tabs:
+ *  - Summary (the default once the meeting is over): the end-of-meeting summary;
+ *  - Whiteboard: the live whiteboard's Doc and Diagram, read-only, over the data the site build
+ *    embeds (src/voice/publicTypes.ts ShareData), or the markdown doc without a doc state;
+ *  - Transcript.
+ * While the meeting is recording, the page polls the site's live view (./live.ts) and renders the
+ * live doc, diagram and transcript with the same components; the final notes replace it when
+ * their deploy is out.
  */
 import { ChevronRight, FileText } from "lucide-react";
 import { Marked } from "marked";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ChangeEvent, DocState, Utterance } from "../../../src/core/types";
 import { formatTs } from "../../../src/core/types";
-import type { PublicLine, PublicMeta, ShareData } from "../../../src/voice/publicTypes";
+import type { PublicLine, PublicMeta, PublicSummary, ShareData } from "../../../src/voice/publicTypes";
 import { Avatar, Doc, type DocSnapshot } from "../Doc";
 import { shortTs } from "../format";
+import { useLiveMeeting, type LiveState } from "./live";
 
 function useSystemTheme(): boolean {
   const mq = typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
@@ -87,6 +93,28 @@ function groups(lines: PublicLine[]): Group[] {
   return out;
 }
 
+function TranscriptLines({ lines }: { lines: PublicLine[] }) {
+  const list = useMemo(() => groups(lines), [lines]);
+  return (
+    <div className="share-transcript-body">
+      {list.map((g) => (
+        <div key={`${g.t}-${g.speaker}`} className="utt">
+          <div className="utt-head">
+            <span className="utt-speaker">{g.speaker}</span>
+            <time>{shortTs(formatTs(g.t))}</time>
+          </div>
+          {g.lines.map((l) => (
+            <p key={l.t} className="utt-text" lang={l.language ?? undefined}>
+              {l.text}
+            </p>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The transcript at the end of the markdown fallback, collapsible. */
 function Transcript({ lines, open }: { lines: PublicLine[]; open: boolean }) {
   const list = useMemo(() => groups(lines), [lines]);
   if (!lines.length) return null;
@@ -120,46 +148,248 @@ function hasDoc(state: DocState | null): state is DocState {
   return !!state && (Object.keys(state.items ?? {}).length > 0 || Object.keys(state.components ?? {}).length > 0);
 }
 
+type Tab = "summary" | "whiteboard" | "transcript";
+const TABS: { id: Tab; label: string }[] = [
+  { id: "summary", label: "Summary" },
+  { id: "whiteboard", label: "Whiteboard" },
+  { id: "transcript", label: "Transcript" },
+];
+
+function tabFromHash(): Tab | null {
+  const h = typeof window !== "undefined" ? window.location.hash.replace(/^#/, "") : "";
+  return TABS.some((t) => t.id === h) ? (h as Tab) : null;
+}
+
+/** Title, people, date and status: the same header on every tab that is not the whiteboard. */
+function PageHead({ meta, title, speakers }: { meta: PublicMeta; title: string; speakers: string[] }) {
+  return (
+    <header className="doc-head">
+      <h1 className="doc-title">{title}</h1>
+      <div className="meta">
+        {speakers.length > 0 && (
+          <span className="meta-people" title={speakers.join(", ")}>
+            <span className="avatars">
+              {speakers.slice(0, 5).map((p) => (
+                <Avatar key={p} name={p} size={22} />
+              ))}
+            </span>
+            <span>
+              {speakers.slice(0, 3).join(", ")}
+              {speakers.length > 3 ? ` +${speakers.length - 3}` : ""}
+            </span>
+          </span>
+        )}
+        {speakers.length > 0 && <span className="meta-sep" />}
+        <span>{dateOf(meta.startedAt)}</span>
+        <MetaBits meta={meta} />
+      </div>
+    </header>
+  );
+}
+
+function List({ title, items }: { title: string; items: string[] }) {
+  if (!items.length) return null;
+  return (
+    <section className="sum-section">
+      <h2 className="sum-h">{title}</h2>
+      <ul className="sum-list">
+        {items.map((x, i) => (
+          <li key={i}>{x}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+export function SummaryView({ summary, markdown }: { summary: PublicSummary | null; markdown: string | null }) {
+  if (!summary) {
+    if (markdown) return <section className="share-md sum-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />;
+    return null;
+  }
+  return (
+    <div className="sum">
+      <section className="sum-tldr">
+        <h2 className="sum-h">TL;DR</h2>
+        <p>{summary.tldr}</p>
+      </section>
+      {summary.topics.length > 0 && (
+        <section className="sum-section">
+          <h2 className="sum-h">Key points</h2>
+          {summary.topics.map((t, i) => (
+            <div key={i} className="sum-topic">
+              <h3>{t.heading}</h3>
+              <ul className="sum-list">
+                {t.points.map((p, j) => (
+                  <li key={j}>{p}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </section>
+      )}
+      <List title="Decisions" items={summary.decisions} />
+      {summary.actionItems.length > 0 && (
+        <section className="sum-section">
+          <h2 className="sum-h">Action items</h2>
+          <ul className="sum-actions">
+            {summary.actionItems.map((a, i) => (
+              <li key={i}>
+                <span className="sum-box" aria-hidden />
+                <span>
+                  {a.owner && <b className="sum-owner">{a.owner}</b>}
+                  {a.task}
+                  {a.due && <span className="sum-due">due {a.due}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <List title="Open questions" items={summary.openQuestions} />
+      <List title="Next steps" items={summary.nextSteps} />
+    </div>
+  );
+}
+
+function LiveBanner({ live, meta }: { live: LiveState; meta: PublicMeta }) {
+  if (meta.status !== "recording") return null;
+  if (live.phase === "ended")
+    return (
+      <section className="share-banner share-banner-done" role="status">
+        <div>
+          <b>The meeting has ended.</b> The final notes, the summary and the transcript appear here in a few minutes; this page reloads by itself.
+        </div>
+      </section>
+    );
+  if (live.phase === "live" && live.data?.status === "finalizing")
+    return (
+      <section className="share-banner" role="status">
+        <span className="share-live-dot" aria-hidden />
+        <div>
+          <b>The meeting has ended.</b> Writing the final notes and the summary. Below are the notes taken live.
+        </div>
+      </section>
+    );
+  if (live.phase === "live") return null;
+  return (
+    <section className="share-banner" role="status">
+      <span className="share-live-dot" aria-hidden />
+      <div>
+        <b>Recording in progress.</b>{" "}
+        {live.phase === "connecting" ? "Connecting to the live notes..." : "The notes, the diagram and the transcript appear here when the meeting ends."}
+      </div>
+    </section>
+  );
+}
+
 export function ShareApp({ data }: { data: ShareData }) {
   const dark = useSystemTheme();
   const { meta } = data;
-  const state = data.state as DocState | null;
-  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const recording = meta.status === "recording";
+  const live = useLiveMeeting(recording);
+  const liveData = recording && live.phase === "live" ? live.data : null;
+
+  // While recording, the live view stands in for the static data.
+  const state = (liveData ? liveData.state : data.state) as DocState | null;
+  const events = (liveData ? liveData.events : data.events) ?? [];
+  const lines = liveData ? liveData.transcript : data.transcript;
+  const title = liveData?.title || meta.title;
+  const speakers = liveData?.speakers.length ? liveData.speakers : meta.speakers;
+  const summary = data.summary ?? null;
+  const hasSummary = !!summary || !!data.summaryMd;
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
   const withDoc = hasDoc(state);
+  const [tab, setTab] = useState<Tab>(() => tabFromHash() ?? (hasSummary && !recording ? "summary" : "whiteboard"));
 
   useEffect(() => {
-    document.title = recording ? `${meta.title} (recording)` : meta.title;
-  }, [meta.title, recording]);
+    document.title = recording ? `${title} (recording)` : title;
+  }, [title, recording]);
+  useEffect(() => {
+    const on = () => {
+      const t = tabFromHash();
+      if (t) setTab(t);
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const choose = (t: Tab) => {
+    setTab(t);
+    if (window.location.hash !== `#${t}`) window.history.replaceState(null, "", `#${t}`);
+  };
 
-  const transcript = <Transcript lines={data.transcript} open={!withDoc && !data.doc} />;
   const snap: DocSnapshot | null = useMemo(() => {
     if (!hasDoc(state)) return null;
-    const utterances: Utterance[] = data.transcript.map((l, idx) => ({ t: l.t, ts: formatTs(l.t), speaker: l.speaker, text: l.text, idx }));
+    const utterances: Utterance[] = lines.map((l, idx) => ({ t: l.t, ts: formatTs(l.t), speaker: l.speaker, text: l.text, idx }));
     return {
       state,
       transcript: utterances,
-      events: (data.events ?? []) as ChangeEvent[],
+      events: events as ChangeEvent[],
       createdAt: Date.parse(meta.startedAt),
-      title: meta.title,
-      status: "done",
-      mode: "headless",
+      title,
+      status: liveData ? "running" : "done",
+      mode: liveData ? "live" : "headless",
       readOnly: true,
     };
-  }, [state, data.transcript, data.events, meta.startedAt, meta.title]);
+  }, [state, lines, events, meta.startedAt, title, liveData]);
+  const clock = liveData ? formatTs(liveData.elapsedSec) : "";
+
+  const whiteboard = snap ? (
+    <Doc
+      snap={snap}
+      fresh={{}}
+      now={0}
+      dark={dark}
+      clock={clock}
+      onEdit={async () => "This page is read-only"}
+      focus={focus}
+      onFocus={(id) => setFocus({ id, n: Date.now() })}
+      editable={false}
+      extraMeta={<MetaBits meta={meta} />}
+      footer={
+        <>
+          <LiveBanner live={live} meta={meta} />
+        </>
+      }
+    />
+  ) : (
+    <article className="doc">
+      <PageHead meta={meta} title={title} speakers={speakers} />
+      {recording ? (
+        <LiveBanner live={live} meta={meta} />
+      ) : data.doc ? (
+        <section className="share-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(data.doc) }} />
+      ) : (
+        <p className="empty-note">No notes for this meeting{meta.docNote ? `: ${meta.docNote}` : ""}.</p>
+      )}
+      {!withDoc && !data.doc && !recording && <Transcript lines={lines} open />}
+    </article>
+  );
 
   return (
     <div className="share">
       <header className="share-bar">
         <span className="share-brand">Meeting notes</span>
+        <nav className="share-tabs" role="tablist" aria-label="Views">
+          {TABS.map((t) => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} className={`share-tab${tab === t.id ? " on" : ""}`} onClick={() => choose(t.id)}>
+              {t.label}
+              {t.id === "transcript" && lines.length > 0 && <span className="share-tab-count">{lines.length}</span>}
+            </button>
+          ))}
+        </nav>
         <span className="grow" />
         {recording ? (
           <span className="live-pill share-live">
             <span className="share-live-dot" aria-hidden />
-            Recording
+            {live.phase === "ended" ? "Ended · publishing" : liveData?.status === "finalizing" ? "Ended · writing notes" : liveData ? `Live · ${shortTs(clock)}` : "Recording"}
           </span>
         ) : (
           <>
+            {meta.files.summary && (
+              <a className="share-link" href="summary.md" download>
+                <FileText size={14} aria-hidden /> Summary (.md)
+              </a>
+            )}
             {meta.files.doc && (
               <a className="share-link" href="doc.md" download>
                 <FileText size={14} aria-hidden /> Notes (.md)
@@ -173,56 +403,27 @@ export function ShareApp({ data }: { data: ShareData }) {
           </>
         )}
       </header>
-      {snap ? (
-        <Doc
-          snap={snap}
-          fresh={{}}
-          now={0}
-          dark={dark}
-          clock=""
-          onEdit={async () => "This page is read-only"}
-          focus={focus}
-          onFocus={(id) => setFocus({ id, n: Date.now() })}
-          editable={false}
-          extraMeta={<MetaBits meta={meta} />}
-          footer={transcript}
-        />
-      ) : (
+      {tab === "whiteboard" && whiteboard}
+      {tab === "summary" && (
         <article className="doc">
-          <header className="doc-head">
-            <h1 className="doc-title">{meta.title}</h1>
-            <div className="meta">
-              {meta.speakers.length > 0 && (
-                <span className="meta-people" title={meta.speakers.join(", ")}>
-                  <span className="avatars">
-                    {meta.speakers.slice(0, 5).map((p) => (
-                      <Avatar key={p} name={p} size={22} />
-                    ))}
-                  </span>
-                  <span>
-                    {meta.speakers.slice(0, 3).join(", ")}
-                    {meta.speakers.length > 3 ? ` +${meta.speakers.length - 3}` : ""}
-                  </span>
-                </span>
-              )}
-              {meta.speakers.length > 0 && <span className="meta-sep" />}
-              <span>{dateOf(meta.startedAt)}</span>
-              <MetaBits meta={meta} />
-            </div>
-          </header>
-          {recording ? (
-            <section className="share-banner" role="status">
-              <span className="share-live-dot" aria-hidden />
-              <div>
-                <b>Recording in progress.</b> The notes, the diagram and the transcript appear here when the meeting ends.
-              </div>
-            </section>
-          ) : data.doc ? (
-            <section className="share-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(data.doc) }} />
+          <PageHead meta={meta} title={title} speakers={speakers} />
+          {hasSummary ? (
+            <SummaryView summary={summary} markdown={data.summaryMd ?? null} />
+          ) : recording ? (
+            <>
+              <LiveBanner live={live} meta={meta} />
+              <p className="empty-note">The summary is written when the meeting ends. The Whiteboard tab has the notes so far.</p>
+            </>
           ) : (
-            <p className="empty-note">No notes for this meeting{meta.docNote ? `: ${meta.docNote}` : ""}.</p>
+            <p className="empty-note">No summary for this meeting. The Whiteboard tab has the notes.</p>
           )}
-          {transcript}
+        </article>
+      )}
+      {tab === "transcript" && (
+        <article className="doc">
+          <PageHead meta={meta} title={title} speakers={speakers} />
+          <LiveBanner live={live} meta={meta} />
+          {lines.length ? <TranscriptLines lines={lines} /> : <p className="empty-note">{recording ? "Nothing transcribed yet." : "Nothing was transcribed."}</p>}
         </article>
       )}
     </div>

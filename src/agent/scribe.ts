@@ -27,7 +27,7 @@ import {
   type ModelRef,
   type Usage,
 } from "./llm.js";
-import { CONSOLIDATE_INSTRUCTIONS, REVIEW_INSTRUCTIONS, SCRIBE_PROMPT } from "./prompt.js";
+import { CONSOLIDATE_INSTRUCTIONS, FINAL_INSTRUCTIONS, REVIEW_INSTRUCTIONS, SCRIBE_PROMPT } from "./prompt.js";
 
 /** Applies one operation to the live session state; returns its summary or the validation error. */
 export type ApplyFn = (op: Op) => { ok: true; summary: string } | { ok: false; error: string };
@@ -41,9 +41,10 @@ export interface StepInput {
   fresh: Utterance[];
   /**
    * "batch": process new lines. "consolidate": periodic consistency pass over the recent
-   * part of the meeting. "review": end-of-meeting pass over the whole meeting.
+   * part of the meeting. "review": end-of-meeting pass over the whole meeting. "final": after
+   * a call, correct the live record against a more accurate re-transcription (the transcript).
    */
-  mode?: "batch" | "consolidate" | "review";
+  mode?: "batch" | "consolidate" | "review" | "final";
   /** For "consolidate": how far back to look (meeting seconds). */
   windowSec?: number;
   /** Changes made outside this conversation since its last turn (human edits, review), one line each. */
@@ -78,6 +79,8 @@ export interface ScribeConfig {
   checkpointTokens: number;
   /** Transcript lines carried into a restarted conversation for context. */
   contextLines: number;
+  /** Team vocabulary block appended to the system prompt (canonical spellings); "" for none. */
+  vocabulary?: string;
 }
 
 const SCRIBE_TOOLS = ["set_meeting_info", "upsert_topic", "record_item", "update_item", "supersede_item", "confirm_item"] as const;
@@ -143,9 +146,13 @@ export class Scribe {
   private currentApply: ApplyFn | null = null;
   private stepErrors: string[] = [];
 
+  /** Constant for the scribe's lifetime, so it stays a cached prefix. */
+  private readonly system: string;
+
   constructor(public config: ScribeConfig) {
     this.ref = parseModel(config.model);
     this.reviewRef = parseModel(config.reviewModel ?? config.model);
+    this.system = config.vocabulary ? `${SCRIBE_PROMPT}\n\n${config.vocabulary}` : SCRIBE_PROMPT;
   }
 
   /** Tool set is built once so its definitions (and the cached prefix) never change. */
@@ -188,7 +195,7 @@ export class Scribe {
   }
 
   async step(input: StepInput): Promise<StepResult> {
-    if (input.mode === "review" || input.mode === "consolidate") return this.review(input);
+    if (input.mode === "review" || input.mode === "consolidate" || input.mode === "final") return this.review(input);
 
     const restart = this.needsCheckpoint();
     if (restart) this.reset();
@@ -250,7 +257,7 @@ export class Scribe {
       lines.map(line).join("\n"),
       consolidate ? "</recent_transcript>" : "</full_transcript>",
       "",
-      consolidate ? CONSOLIDATE_INSTRUCTIONS : REVIEW_INSTRUCTIONS,
+      consolidate ? CONSOLIDATE_INSTRUCTIONS : input.mode === "final" ? FINAL_INSTRUCTIONS : REVIEW_INSTRUCTIONS,
     ].join("\n");
     const keepTokens = this.lastInputTokens;
     const result = await this.run([], text, input);
@@ -285,11 +292,11 @@ export class Scribe {
     const messages: ModelMessage[] = [...history, { role: "user", content: text }];
 
     try {
-      const review = input.mode === "review" || input.mode === "consolidate";
+      const review = input.mode === "review" || input.mode === "consolidate" || input.mode === "final";
       const ref = review ? this.reviewRef : this.ref;
       const res = streamText({
         model: languageModel(ref),
-        instructions: { role: "system", content: SCRIBE_PROMPT, providerOptions: CACHE_BREAKPOINT },
+        instructions: { role: "system", content: this.system, providerOptions: CACHE_BREAKPOINT },
         messages,
         tools: this.toolSet(),
         providerOptions: review

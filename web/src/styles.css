@@ -28,6 +28,7 @@
 
   --green: #2e9d6a;
   --amber: #d4891c;
+  --existing: #5b7083;
   --amber-fg: #9a5f0c;
   --amber-wash: rgba(212, 137, 28, 0.07);
   --red: #c4554d;
@@ -65,6 +66,7 @@
 
   --green: #4cc38a;
   --amber: #e2a03f;
+  --existing: #8fa6bb;
   --amber-fg: #e8b267;
   --amber-wash: rgba(226, 160, 63, 0.08);
   --red: #e5736b;
@@ -854,6 +856,14 @@ button.crumb:hover {
 .lg-dash {
   border-top: 1.5px dashed var(--fg-4);
 }
+.lg-existing {
+  width: 12px;
+  height: 10px;
+  border: 1.5px solid var(--existing);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--existing) 12%, var(--bg));
+  transform: translateY(1px);
+}
 .figure-tools {
   margin-left: auto;
   display: inline-flex;
@@ -1034,6 +1044,18 @@ button.crumb:hover {
 }
 .dg-tag.tbd {
   color: var(--amber-fg);
+}
+.dg-tag.existing {
+  color: var(--existing);
+}
+/* Today's system, as people described it: solid, blue-grey, no shadow. Not a decision, not a proposal. */
+.dg-node.vis-existing {
+  border: 1px solid color-mix(in srgb, var(--existing) 55%, var(--line));
+  background: color-mix(in srgb, var(--existing) 9%, var(--bg));
+  box-shadow: none;
+}
+.dg-node.vis-existing .dg-node-icon {
+  color: var(--existing);
 }
 .dg-node.vis-tbd {
   border: 1px dashed var(--amber);
@@ -1257,6 +1279,9 @@ button.crumb:hover {
 .status-discussing .status-dot {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--fg-3);
+}
+.status-context .status-dot {
+  background: var(--existing);
 }
 .status-decided {
   color: var(--fg-2);

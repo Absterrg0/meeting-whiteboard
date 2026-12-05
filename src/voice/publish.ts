@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, relative, sep } from "node:path";
 import { formatTs } from "../core/types.js";
 import { safeRelPath, type SinkFile } from "./sink.js";
-import type { PublicEvent, PublicLine, PublicMeta } from "./publicTypes.js";
+import type { PublicEvent, PublicLine, PublicLive, PublicMeta } from "./publicTypes.js";
 import type { LiveLine, MeetingManifest, PublishState } from "./types.js";
 
 export type PublishKind = "started" | "final";
@@ -109,7 +109,7 @@ function hasContent(state: { items?: object; components?: object } | null): bool
  * Everything that identifies Discord objects or the server: user, guild and channel IDs and the
  * working directory. Replaced wherever it shows up (a transcript can quote anything).
  */
-function redactor(m: MeetingManifest): (s: string) => string {
+export function redactor(m: MeetingManifest): (s: string) => string {
   const ids = [m.guildId, m.channelId, ...Object.keys(m.speakers), SNOWFLAKE.test(m.requestedBy) ? m.requestedBy : ""].filter((x) => x && x.length >= 15);
   const paths = [m.outputs?.dir, m.outputs?.dir ? dirname(m.outputs.dir) : ""].filter((p): p is string => !!p && p.length > 1);
   return (s) => {
@@ -148,6 +148,9 @@ export function publicFiles(kind: PublishKind, src: PublishSource, info: Publish
   const doc = docDir !== null ? src.read(`${docDir}design-doc.md`) : null;
   const events = docDir !== null ? jsonl<PublicEvent & { input?: unknown }>(src.read(`${docDir}events.jsonl`)) : [];
   const diagram = docDir === "final/" ? src.read("final/diagram.mmd") : null;
+  const summaryMd = kind === "final" ? src.read("final/summary.md") : null;
+  const summaryJson = kind === "final" ? parseJson<object>(src.read("final/summary.json")) : null;
+  const total = kind === "final" ? m.usage?.total : undefined;
   const docState = parseJson<{ meeting?: { title?: string } }>(state);
 
   const speakers: string[] = [];
@@ -169,7 +172,17 @@ export function publicFiles(kind: PublishKind, src: PublishSource, info: Publish
     model: { doc: state ? info.docModel : null, transcription: info.asrModel },
     docNote: kind === "final" && !state ? (m.outputs?.docNote ?? (lines.length ? "no doc was written" : "nothing was said")) : null,
     lines: lines.length,
-    files: { doc: !!doc, state: !!state, events: events.length > 0, diagram: !!diagram?.trim(), transcript: kind === "final" },
+    files: { doc: !!doc, state: !!state, events: events.length > 0, diagram: !!diagram?.trim(), transcript: kind === "final", summary: !!summaryMd },
+    usage: total
+      ? {
+          costUsd: Math.round(total.costUsd * 10000) / 10000,
+          calls: total.calls,
+          inputTokens: total.inputTokens,
+          outputTokens: total.outputTokens,
+          cacheReadTokens: total.cacheReadTokens,
+          cacheWriteTokens: total.cacheWriteTokens,
+        }
+      : null,
     publishedAt: now.toISOString(),
   };
 
@@ -184,8 +197,49 @@ export function publicFiles(kind: PublishKind, src: PublishSource, info: Publish
       files.push({ path: "events.json", data: JSON.stringify(slim) + "\n" });
     }
     if (diagram?.trim()) files.push({ path: "diagram.mmd", data: diagram });
+    if (summaryMd) files.push({ path: "summary.md", data: summaryMd });
+    if (summaryMd && summaryJson) files.push({ path: "summary.json", data: JSON.stringify(summaryJson) + "\n" });
   }
   return files.map((f) => ({ path: f.path, data: redact(String(f.data)) }));
+}
+
+// ---------- the live view ----------
+
+/** What GET /live/<slug> needs from a meeting. */
+export interface LiveSource {
+  manifest: MeetingManifest;
+  lines: LiveLine[];
+  state: unknown;
+  events: (PublicEvent & { input?: unknown })[];
+  version: number;
+  elapsedSec: number;
+}
+
+/**
+ * The meeting while it is recording, for the site's live view: the same public shapes as the
+ * published files (display names only, events without their raw inputs), redacted the same way.
+ */
+export function publicLive(src: LiveSource): PublicLive {
+  const m = src.manifest;
+  const transcript: PublicLine[] = src.lines.map((l) => ({ t: l.t, end: l.end, speaker: l.speaker, text: l.text, language: l.language ?? null }));
+  const speakers: string[] = [];
+  for (const l of transcript) if (!speakers.includes(l.speaker)) speakers.push(l.speaker);
+  for (const s of Object.values(m.speakers).sort((a, b) => a.firstSec - b.firstSec)) if (!speakers.includes(s.name)) speakers.push(s.name);
+  const state = src.state as { meeting?: { title?: string } } | null;
+  const status = m.status === "joining" || m.status === "finalizing" ? m.status : "recording";
+  const live: PublicLive = {
+    version: src.version,
+    status,
+    title: state?.meeting?.title?.trim() || m.title,
+    channel: m.channelName ?? null,
+    startedAt: m.startedAt,
+    elapsedSec: Math.round(src.elapsedSec),
+    speakers,
+    state: src.state,
+    events: src.events.map(({ seq, kind: k, ts, at, source, op, targets, summary, reverted }) => ({ seq, kind: k, ts, at, source, op, targets, summary, ...(reverted ? { reverted } : {}) })),
+    transcript,
+  };
+  return JSON.parse(redactor(m)(JSON.stringify(live))) as PublicLive;
 }
 
 // ---------- the publisher ----------
@@ -440,9 +494,9 @@ export class Publisher {
   }
 
   /**
-   * Copy the site kit into the repo root: package.json, vercel.json, README.md, .gitignore and
-   * site/ (the build script and the viewer). Files under site/ that the kit no longer has are
-   * removed. meetings/ is never touched.
+   * Copy the site kit into the repo root: package.json, vercel.json, README.md, .gitignore,
+   * site/ (the build script and the viewer) and api/ (the live view function). Files under site/
+   * and api/ that the kit no longer has are removed. meetings/ is never touched.
    */
   private syncSite() {
     const kit = this.opts.siteDir;
@@ -457,7 +511,7 @@ export class Publisher {
       mkdirSync(dirname(dest), { recursive: true });
       writeFileSync(dest, data);
     }
-    for (const f of listFiles(join(dir, "site"))) if (!want.has(`site/${f}`)) rmSync(join(dir, "site", f));
+    for (const sub of ["site", "api"]) for (const f of listFiles(join(dir, sub))) if (!want.has(`${sub}/${f}`)) rmSync(join(dir, sub, f));
   }
 }
 

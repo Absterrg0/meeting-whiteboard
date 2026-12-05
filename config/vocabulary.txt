@@ -1,22 +1,38 @@
-# Team vocabulary for local transcription (asr/meeting_asr/vocab.py).
+# Team vocabulary (asr/meeting_asr/vocab.py for Whisper, src/agent/vocab.ts for the doc agents).
 #
 # "prompt:" lines become Whisper's initial prompt. Write it the way the calls sound: Hindi in
 # Devanagari with English terms in Latin script. That style is what Whisper copies, so a
 # code-mixed prompt keeps English terms in Latin script instead of transliterating them.
-# Every other line is one term (a name, product or jargon). Terms are passed as hotwords.
-# The text Whisper sees is capped (about 400 characters of prompt, 300 of terms).
+#
+# Every other line is one term (a name, product or jargon), in its canonical spelling. Terms are
+# passed to Whisper as hotwords, in this order, until about 300 characters, so the most
+# important names come first. After "=", a term may list forms speech recognition produces for
+# it, separated by "|". Those never go to Whisper; the scribe, the editor and the summary get
+# them so they write the canonical name. VOCAB in .env adds terms in the same format,
+# separated by commas, ahead of this list.
 
 prompt: KNOWIDEA team call. आज हम Kurama bot, deploy pipeline और Discord voice के बारे में बात करेंगे।
 
-KNOWIDEA
-Kurama
-Kakashi
-kurama-jobs
+OpenClaw = open-claw | open claw | open clause | open clause session | OpenClaw's
+Kurama = add Kurama | at Kurama | Corama | Karama
+Kakashi = Kakashi bot | kakashi
+T3 Code = T3 codes | T3 code | T-3 code | tea three code | T3 instances
+Claude Code = cloud code | clod code | claude code
+Codex = codec | codecs | code x
+Maritime = maritime | Maritime box
+hp-2 = HP2 | HP 2 | h p 2
+hp-3 = HP3 | HP 3 | h p 3
+hp-4 = HP4 | HP 4 | h p 4
+hp-5 = HP5 | HP 5 | h p 5
+KnowIdea = KNOWIDEA | know idea | no idea (when it names the company) | knowidea
 Discord
+GitHub = Git Hub | GitHub Haps (GitHub app) | GitHub apps
+Vercel = Versal | Vercell | Purcell
+Linear
+kurama-jobs
 meeting-whiteboard
 faster-whisper
 Whisper
-GitHub
 pull request
 Docker Compose
 TypeScript

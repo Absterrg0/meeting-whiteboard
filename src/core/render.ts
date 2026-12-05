@@ -6,22 +6,34 @@
 import { allOpenActions, docCounts, meetingWide, topicViews, type TopicStatus } from "./topics.js";
 import type { ChangeEvent, Component, DocState, Edge, Item } from "./types.js";
 
-export type ComponentVisibility = "active" | "tbd" | "proposed" | "retired";
+/**
+ * How a component or edge is drawn:
+ *  - active: part of the agreed design (a live decision or requirement);
+ *  - tbd: agreed that it exists, not yet what it is (an open question in its basis);
+ *  - existing: part of today's system that people described (accepted facts only), drawn in
+ *    its own style so it does not read as a decision or a proposal;
+ *  - proposed: only proposals (hidden unless "show proposals");
+ *  - retired: rejected, superseded or removed.
+ */
+export type ComponentVisibility = "active" | "tbd" | "existing" | "proposed" | "retired";
 
 const LIVE = new Set(["accepted", "tentative"]);
 
-/**
- * Which items can put something on the diagram. A fact ("today a nightly job rebuilds
- * the index") describes the current world, not the design, so it never does on its own.
- */
+/** Which items can put something in the agreed design. Facts describe today's system instead. */
 function isLiveBasis(i: Item): boolean {
   return i.kind !== "fact" && LIVE.has(i.status);
+}
+
+/** A fact the team stated about how things work today. */
+function isExistingBasis(i: Item): boolean {
+  return i.kind === "fact" && i.status === "accepted";
 }
 
 /**
  * Visibility from a basis. If the basis contains decisions, only the decisions count:
  * a component that exists because of a decision goes away when that decision is
- * rejected or superseded, even if a requirement it also served is still live.
+ * rejected or superseded, even if a requirement it also served is still live. A basis of
+ * accepted facts alone (no decisions) is a part of today's system: "existing".
  */
 export function basisVisibility(state: DocState, ids: string[]): ComponentVisibility {
   const all = ids.map((b) => state.items[b]).filter((x): x is Item => !!x);
@@ -33,6 +45,9 @@ export function basisVisibility(state: DocState, ids: string[]): ComponentVisibi
   // TBD only when nothing decided says otherwise: a rejected/superseded/proposed option
   // with an open question beside it is not part of the agreed design.
   if (openQuestion && decisions.length === 0) return "tbd";
+  // Today's system, as described. A proposal about the same part does not hide it: it still
+  // exists today. A rejected or replaced decision in the basis does (decisions dominate).
+  if (all.some(isExistingBasis) && !decisions.some((d) => d.status === "rejected" || d.status === "superseded")) return "existing";
   if (basis.some((b) => b.status === "proposed")) return "proposed";
   return "retired";
 }
@@ -54,6 +69,8 @@ export function edgeVisibility(state: DocState, e: Edge): ComponentVisibility {
   if (own === "retired") return "retired";
   if (va === "proposed" || vb === "proposed" || own === "proposed") return "proposed";
   if (va === "tbd" || vb === "tbd" || own === "tbd") return "tbd";
+  // A flow people described as it works today; a decided flow between existing parts is new.
+  if (own === "existing") return "existing";
   return "active";
 }
 
@@ -80,7 +97,8 @@ const SHAPES: Record<Component["type"], [string, string]> = {
 /**
  * Mermaid flowchart of the current architecture.
  * `includeProposed` also draws things under discussion (dashed, greyed) for the live view;
- * the design doc itself only ever shows what was agreed, plus TBD placeholders.
+ * the design doc itself only ever shows what was agreed, plus TBD placeholders and the parts
+ * of today's system that people described (class "existing", solid, blue-grey).
  */
 export function toMermaid(state: DocState, opts: { includeProposed?: boolean } = {}): string {
   const lines = ["flowchart LR"];
@@ -99,15 +117,17 @@ export function toMermaid(state: DocState, opts: { includeProposed?: boolean } =
     const v = edgeVisibility(state, e);
     if (v === "retired" || (v === "proposed" && !opts.includeProposed)) continue;
     if (!shown.has(e.from) || !shown.has(e.to)) continue;
-    const arrow = v === "active" ? "-->" : "-.->";
+    const arrow = v === "active" || v === "existing" ? "-->" : "-.->";
     const label = e.label ? `|"${mermaidText(e.label)}"|` : "";
     lines.push(`  ${mermaidId(e.from)} ${arrow}${label} ${mermaidId(e.to)}`);
   }
   lines.push("  classDef tbd stroke-dasharray: 5 5,stroke:#b7791f,color:#7b5a12,fill:#fffaf0;");
   lines.push("  classDef proposed stroke-dasharray: 3 3,stroke:#999,color:#777,fill:#f4f4f4;");
+  if ([...shown.values()].includes("existing")) lines.push("  classDef existing stroke:#5b7083,color:#2f3f4e,fill:#eef2f6;");
   for (const [id, v] of shown) {
     if (v === "tbd") lines.push(`  class ${mermaidId(id)} tbd;`);
     if (v === "proposed") lines.push(`  class ${mermaidId(id)} proposed;`);
+    if (v === "existing") lines.push(`  class ${mermaidId(id)} existing;`);
   }
   if (shown.size === 0) return "";
   return lines.join("\n");
@@ -148,6 +168,7 @@ const STATUS_LABEL: Record<TopicStatus, string> = {
   tentative: "tentative",
   open: "open",
   discussing: "under discussion",
+  context: "context",
   closed: "closed",
 };
 
@@ -191,16 +212,18 @@ export function toMarkdown(state: DocState, opts: RenderOptions = {}): string {
   const comps = state.order.components
     .map((id) => state.components[id]!)
     .map((cp) => ({ cp, v: componentVisibility(state, cp) }))
-    .filter(({ v }) => v === "active" || v === "tbd");
+    .filter(({ v }) => v === "active" || v === "tbd" || v === "existing");
   if (mermaid || comps.length) {
     out.push("## Architecture", "");
     if (mermaid) out.push("```mermaid", mermaid, "```", "");
-    for (const { cp, v } of comps) out.push(`- **${cp.name}**${v === "tbd" ? " (TBD)" : ""}: ${sentence(cp.description)}`);
+    for (const { cp, v } of comps) out.push(`- **${cp.name}**${v === "tbd" ? " (TBD)" : v === "existing" ? " (exists today)" : ""}: ${sentence(cp.description)}`);
     out.push("");
   }
 
+  // A topic with only context in it (facts, requirements, actions) is shown too: its status is
+  // "context", not "closed", and hiding it would hide what people described.
   const topics = topicViews(state).filter(
-    (t) => (t.status !== "closed" || t.rejected.length || t.replaced.length || t.resolved.length) && hasItems(state, t.topic.id),
+    (t) => (t.status !== "closed" || t.rejected.length || t.replaced.length || t.resolved.length || t.notes.length || t.actions.length) && hasItems(state, t.topic.id),
   );
   const wideHistory = [...wide.rejected, ...wide.replaced];
   if (topics.length || wide.decisions.length || wide.proposals.length || wideHistory.length) {

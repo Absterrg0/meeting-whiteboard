@@ -27,7 +27,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .presets import FINAL, LIVE, MIN_SPEECH_SEC, SAMPLE_RATE, Preset
-from .vocab import Vocabulary
+from .vocab import Vocabulary, strip_leak
 
 log = logging.getLogger("meeting_asr")
 
@@ -394,7 +394,7 @@ class Engine:
             if lang is None:
                 lang, prob = l, p
             texts.extend(t for _a, _b, t in segs)
-        out["text"] = " ".join(texts)
+        out["text"] = strip_leak(" ".join(texts), self.vocab)
         out["language"] = lang
         out["language_prob"] = round(float(prob), 3)
         out["proc_sec"] = round(time.time() - t0, 3)
@@ -448,7 +448,8 @@ class Engine:
                     context = (context + " " + text)[-1000:]
             if on_progress:
                 on_progress((k + 1) / len(chunks))
-        return [
-            {"utt": i, "start": round(bounds[i][0], 2), "end": round(bounds[i][1], 2), "text": " ".join(texts[i]), "language": langs.get(i)}
+        lines = [
+            {"utt": i, "start": round(bounds[i][0], 2), "end": round(bounds[i][1], 2), "text": strip_leak(" ".join(texts[i]), self.vocab), "language": langs.get(i)}
             for i in sorted(texts)
         ]
+        return [l for l in lines if l["text"]]

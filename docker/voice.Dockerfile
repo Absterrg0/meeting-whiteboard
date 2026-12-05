@@ -12,7 +12,7 @@ COPY tsconfig.json ./
 COPY src ./src
 COPY web ./web
 COPY share ./share
-COPY scripts/voice-offline-demo.ts scripts/build-share-kit.ts ./scripts/
+COPY scripts/voice-offline-demo.ts scripts/voice-replay.ts scripts/build-share-kit.ts ./scripts/
 # The service bundle, and the site kit the publisher copies into the meetings repo (viewer bundle included).
 RUN pnpm voice:build && pnpm share:build && pnpm prune --prod
 

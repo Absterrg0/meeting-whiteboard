@@ -30,6 +30,8 @@ import type { ApplyFn, StepResult } from "./scribe.js";
 export interface EditorConfig {
   model: string;
   effort: Effort;
+  /** Team vocabulary block appended to the system prompt; "" for none. */
+  vocabulary?: string;
 }
 
 const Plan = z.object({
@@ -270,7 +272,7 @@ export class Editor {
 
     const res = await generateText({
       model: languageModel(this.ref),
-      instructions: { role: "system", content: EDITOR_PROMPT, providerOptions: CACHE_BREAKPOINT },
+      instructions: { role: "system", content: this.config.vocabulary ? `${EDITOR_PROMPT}\n\n${this.config.vocabulary}` : EDITOR_PROMPT, providerOptions: CACHE_BREAKPOINT },
       prompt: describeForEditor(input.state),
       output: Output.object({ schema: Plan }),
       providerOptions: providerOptions(this.ref, this.config.effort),

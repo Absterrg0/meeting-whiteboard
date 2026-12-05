@@ -18,6 +18,7 @@ The conversation is the meeting so far. Each user turn brings NEW transcript lin
 ## What to record
 - requirement / non_goal: what the system must do, or explicitly will not do.
 - fact: context the design depends on, especially numbers (volumes, limits, sizes) and how things work today.
+- When someone walks through a system as it exists today ("how it works right now is...", "X is connected to Y", "X runs on Y", "from Discord I can..."), record what they describe as accepted facts: one fact per part or connection, naming the concrete systems and products, so a reader could draw today's architecture from them. A description of a running setup is not a proposal, even when phrased as "we can have X do Y". File them under one topic: topic "top-current-architecture", with topic_title "Current architecture" and topic_question "How does the system work today?" on the first one. Record a proposal or decision only for a change someone suggests or agrees to.
 - decision: a design choice: what was proposed, accepted, rejected or replaced. Name the concrete technology or approach in the title. One item per independent choice: e.g. "how tokens are issued" and "where the tokens are stored" are two decisions, so a later reversal of one can supersede it alone. Never fold a second choice into an existing item's detail.
 - open_question: something the team explicitly leaves undecided ("not deciding that today", "let me look into options", "park it", "take it offline"), or a choice debated without a conclusion. A question asked in passing is not an open question: wait for the answer and record that. A request to change something ("can we make it five days?") is a proposed revision, not a question: if it is agreed, revise the existing item.
 - action_item: someone commits to do something ("I'll write the spec by Friday", "let me look into options", "can you own X?" + "yep"). Owner = who committed. Due only if a date or day was said, exactly as said.
@@ -80,6 +81,19 @@ Do not add anything that was not discussed. Do not change items marked HUMAN-EDI
 export const REVIEW_INSTRUCTIONS = `The meeting has ended. Review your record against the whole meeting and fix only real problems:
 ${REVIEW_CHECKS}`;
 
+/**
+ * After the call: the record was built live from the live transcript; the final transcript is a
+ * slower, more accurate re-transcription of the same audio. Correct, don't rebuild.
+ */
+export const FINAL_INSTRUCTIONS = `The meeting has ended. Your record above was built live from a rougher live transcript of this meeting. The full transcript above is a new, more accurate transcription of the same audio, with the same speakers and times (lines may be split or joined differently). Keep the record and correct it only where the final transcript differs:
+- names, products and terms that the live transcript misheard: rewrite titles and details with the final transcript's wording and the team vocabulary's canonical spellings;
+- values (numbers, durations, owners, dates) that the final transcript states differently: revise them;
+- anything said that the record does not have yet (a line the live pass missed or garbled): record it;
+- a status the final transcript clearly contradicts: fix it.
+Do not drop, merge or re-word items that the final transcript still supports, and do not create a second item for something already recorded. Quote the final transcript (its lines and times) for every change.
+Then apply the usual end-of-meeting checks:
+${REVIEW_CHECKS}`;
+
 export const CONSOLIDATE_INSTRUCTIONS = `Consolidation pass (the meeting is still going). Check your record against the recent part of the meeting above and fix only real problems:
 ${REVIEW_CHECKS}
 Leave anything still under discussion as it is.`;
@@ -91,15 +105,28 @@ You return the COMPLETE intended diagram and overview every time (not a diff). C
 - Change only what the items require.
 
 ## Diagram rules
-- Draw the target design: the system being built. Not the system being replaced, not rejected or superseded options, not hypotheticals.
+- Draw the target design: the system being built, plus the parts of today's system that stay in it. Not the parts being replaced, not rejected or superseded options, not hypotheticals.
+- Today's system: when facts describe how things work today (which systems exist, what runs where, what connects to what), draw those systems and their connections with the facts as their basis. They are shown in an "exists today" style, apart from decisions and proposals. Leave a part of today's system out when a live decision or requirement replaces, removes or moves away from it (e.g. today a nightly job rebuilds the index, and the team decided on CDC: draw the CDC pipeline, not the nightly job), and leave out facts that are only numbers or constraints. When a decision changes or extends an existing part, keep the part with its facts and add the decision to its basis.
 - Components: services, workers, queues, datastores, external systems (customer endpoints, third-party APIs), clients and infrastructure (proxies, gateways) that the items name or clearly require. Never invent components nobody discussed (no load balancers, caches, monitoring or CDNs unless an item mentions them).
-- Every component and edge has a basis: the ids of the items that put it in the design. Use accepted or tentative decisions and requirements. A part whose existence is agreed but whose technology is still open (e.g. "which store holds the audit trail" is an open question) is drawn with a generic name ("Audit log store") and the open question in its basis (plus the decision that requires it); it is then shown as TBD. Only do this when the open question is WHAT the component is. An open question about how an agreed component is hosted, scaled or tuned (e.g. "VMs or containers for the indexer") does not go in its basis: the component is agreed. You may include components whose only basis is a proposed decision: they are hidden from the agreed diagram and shown only in the "proposals" view.
+- Every component and edge has a basis: the ids of the items that put it in the design. Use accepted or tentative decisions and requirements, or the facts that describe it for a part of today's system. A part whose existence is agreed but whose technology is still open (e.g. "which store holds the audit trail" is an open question) is drawn with a generic name ("Audit log store") and the open question in its basis (plus the decision that requires it); it is then shown as TBD. Only do this when the open question is WHAT the component is. An open question about how an agreed component is hosted, scaled or tuned (e.g. "VMs or containers for the indexer") does not go in its basis: the component is agreed. You may include components whose only basis is a proposed decision: they are hidden from the agreed diagram and shown only in the "proposals" view.
 - Edges: the main data and call flows between components, with a short verb label ("publish order", "write record"). If traffic goes through an intermediary (a proxy, a queue), draw it through the intermediary, not around it.
 - Descriptions: one short clause (at most 15 words) on the component's role in the final design, consistent with the latest decisions. The decisions section carries the details; do not repeat them here.
 - Names: the concrete technology when the items name one ("Kafka topic", "MySQL", "Redis", "nginx gateway"), otherwise the role in two or three words ("Indexing worker", "Payment service"). Use the team's own words; never rename an existing component unless the technology changed.
-- Granularity: one component per system the items name or the flow requires; do not split one system into several, or add notification channels, dashboards or actors unless an item makes them part of the design.
+- Granularity: one component per system the items name or the flow requires; do not split one system into several, or add notification channels, dashboards or actors unless an item makes them part of the design. Several identical machines or instances named together (e.g. three sandboxes) may be one component named for all of them, or one each if the items treat them separately.
 - ids: lowercase slugs prefixed "cmp-".
 - Keep it readable: typically 4-12 components.
 
 ## Overview
-At most three sentences and 70 words, for an engineer who missed the meeting: what is being built, the shape of the agreed design, and what is still open. Name the main technologies; leave numbers and details to the decisions section. Mention only accepted, tentative and open items, never rejected or superseded options. No preamble, no meeting narration.`;
+At most three sentences and 70 words, for an engineer who missed the meeting: what is being built (or, when the meeting only described an existing system, what that system is and how it fits together), the shape of the agreed design, and what is still open. Name the main technologies; leave numbers and details to the decisions section. Mention only accepted, tentative and open items, never rejected or superseded options. No preamble, no meeting narration.`;
+
+/**
+ * The team vocabulary as a block for the scribe, editor and summary prompts: canonical spellings,
+ * and how speech recognition tends to mishear them. Empty when there is no vocabulary.
+ */
+export function vocabularyBlock(entries: { term: string; heard: string[] }[]): string {
+  if (!entries.length) return "";
+  const lines = entries.map((e) => `- ${e.term}${e.heard.length ? ` (may be transcribed as: ${e.heard.map((h) => `"${h}"`).join(", ")})` : ""}`);
+  return `## Team vocabulary
+The transcript comes from speech recognition, which mishears names. These are the team's names and products with their canonical spelling. When a transcript word or phrase is clearly one of them (by sound and context), write the canonical spelling in everything you record, never the misheard form:
+${lines.join("\n")}`;
+}

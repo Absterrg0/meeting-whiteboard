@@ -1,6 +1,7 @@
 /**
- * The meeting service API (port 8790). Every route except /health needs the shared secret in
- * X-Meeting-Secret. Contract: docs/discord-voice-plan.md.
+ * The meeting service API (port 8790). Every route except /health and /live/* needs the shared
+ * secret in X-Meeting-Secret. /live/<slug> is the read-only live view for the meetings site; it
+ * needs a different secret, LIVE_SECRET, in X-Live-Secret. Contract: docs/discord-voice-plan.md.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Hono, type MiddlewareHandler } from "hono";
@@ -9,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import { MANIFEST } from "./sink.js";
 import { validStart, type MeetingManager } from "./manager.js";
 import { transcriptMarkdown } from "./meeting.js";
+import { SLUG_RE } from "./publish.js";
 
 /**
  * Constant-time comparison of the presented secret with the configured one. Both are hashed
@@ -24,7 +26,7 @@ export function secretMatches(presented: string | undefined, expected: string): 
 
 export function requireSecret(secret: string): MiddlewareHandler {
   return async (c, next) => {
-    if (c.req.path === "/health") return next();
+    if (c.req.path === "/health" || c.req.path.startsWith("/live/")) return next();
     if (!secret) return c.json({ error: "MEETING_SECRET is not configured; the service refuses all requests" }, 503);
     if (!secretMatches(c.req.header("x-meeting-secret"), secret)) return c.json({ error: "missing or wrong X-Meeting-Secret" }, 401);
     await next();
@@ -46,6 +48,8 @@ export interface ApiOptions {
   waitLive?: () => Promise<string | null>;
   /** guildId for the {userId} start form when the body has none (DISCORD_GUILD_ID). */
   defaultGuildId?: string | null;
+  /** LIVE_SECRET for GET /live/<slug>; empty or absent = the live view is off. */
+  liveSecret?: string;
 }
 
 export function createApi(opts: ApiOptions) {
@@ -103,6 +107,21 @@ export function createApi(opts: ApiOptions) {
   });
 
   app.get("/meetings", async (c) => c.json({ meetings: await manager.list() }));
+
+  // The live view for the meetings site: only while the meeting is joining, recording or
+  // finalizing; 404 otherwise, and for slugs it does not know. Never IDs, audio or paths.
+  app.get("/live/:slug", (c) => {
+    const noStore = { "Cache-Control": "no-store" };
+    if (!opts.liveSecret) return c.json({ error: "the live view is off (LIVE_SECRET is not set)" }, 503, noStore);
+    if (!secretMatches(c.req.header("x-live-secret"), opts.liveSecret)) return c.json({ error: "missing or wrong X-Live-Secret" }, 401, noStore);
+    const slug = c.req.param("slug");
+    const live = SLUG_RE.test(slug) ? manager.bySlug(slug)?.live() : null;
+    if (!live) return c.json({ error: "not live" }, 404, noStore);
+    const etag = `"${live.version}"`;
+    const inm = c.req.header("if-none-match");
+    if (inm && inm.split(",").some((t) => t.trim().replace(/^W\//, "") === etag)) return c.body(null, 304, { ...noStore, ETag: etag });
+    return c.json(live, 200, { ...noStore, ETag: etag });
+  });
 
   // The rendered doc and transcript, for a quick look (paths are in GET /meetings/:id).
   app.get("/meetings/:id/doc", async (c) => {

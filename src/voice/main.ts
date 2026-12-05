@@ -10,6 +10,8 @@ import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { configFromEnv, MeetingAgent } from "../agent/index.js";
 import { hasKey, parseModel } from "../agent/llm.js";
+import { Summarizer, summaryConfigFromEnv } from "../agent/summary.js";
+import { loadVocabulary, vocabularyPrompt } from "../agent/vocab.js";
 import { createApi } from "./api.js";
 import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { DiscordGateway } from "./discord.js";
@@ -56,15 +58,23 @@ function publishingSetup(dataDir: string, docModel: string | null): { publishing
   };
 }
 
-/** The agent for the doc, or why there is none (the service then keeps transcripts only). */
-function agentSetup(): { make: () => MeetingAgent | null; note: string | null } {
-  if (env.VOICE_DOC === "off") return { make: () => null, note: "VOICE_DOC=off" };
+/**
+ * The agent for the doc, or why there is none (the service then keeps transcripts only), and the
+ * end-of-meeting summarizer (SUMMARY_MODEL; off without a key for its provider). Both get the
+ * team vocabulary (VOCAB and ASR_VOCAB_FILE) as canonical spellings.
+ */
+function agentSetup(): { make: () => MeetingAgent | null; note: string | null; summarizer: Summarizer | null; vocabTerms: number } {
+  const entries = loadVocabulary(env, resolve("config/vocabulary.txt"));
+  const vocabulary = vocabularyPrompt(entries);
+  if (env.VOICE_DOC === "off") return { make: () => null, note: "VOICE_DOC=off", summarizer: null, vocabTerms: entries.length };
   // .env.example's placeholder ("sk-ant-...") is not a key.
   for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]?.endsWith("...")) delete env[k];
-  const config = configFromEnv();
+  const config = configFromEnv({ vocabulary });
   const missing = [config.model, config.editorModel, config.reviewModel].map((m) => parseModel(m)).filter((m) => !hasKey(m));
-  if (missing.length) return { make: () => null, note: `no API key for ${[...new Set(missing.map((m) => m.provider))].join(", ")} (set ANTHROPIC_API_KEY or choose MODEL)` };
-  return { make: () => new MeetingAgent(configFromEnv()), note: null };
+  if (missing.length) return { make: () => null, note: `no API key for ${[...new Set(missing.map((m) => m.provider))].join(", ")} (set ANTHROPIC_API_KEY or choose MODEL)`, summarizer: null, vocabTerms: entries.length };
+  const sc = summaryConfigFromEnv(vocabulary);
+  const summarizer = env.SUMMARY_MODEL === "off" || !hasKey(parseModel(sc.model)) ? null : new Summarizer(sc);
+  return { make: () => new MeetingAgent(configFromEnv({ vocabulary })), note: null, summarizer, vocabTerms: entries.length };
 }
 
 async function main() {
@@ -112,6 +122,10 @@ async function main() {
 
   const agent = agentSetup();
   if (agent.note) log("warn", `doc agent off: ${agent.note}. Transcripts are still recorded.`);
+  else log("info", `doc agent: ${configFromEnv().model}, editor ${configFromEnv().editorModel}; summary ${agent.summarizer ? agent.summarizer.config.model : "off"}; vocabulary ${agent.vocabTerms} terms`);
+  const liveSecret = env.LIVE_SECRET?.trim() ?? "";
+  if (liveSecret && liveSecret.length < 24) log("warn", "LIVE_SECRET is short; use 32+ random characters (openssl rand -hex 32)");
+  if (liveSecret && liveSecret === secret) log("warn", "LIVE_SECRET equals MEETING_SECRET; use a separate secret so the site cannot start or stop meetings");
   const sink = new LocalDirSink(sinkDir);
   const pub = publishingSetup(dataDir, agent.note ? null : configFromEnv().model);
   if (pub.publisher) log("info", `publishing on: start page and final notes go to ${env.PUBLISH_GIT_REMOTE?.trim()}${pub.baseUrl ? "" : " (PUBLIC_MEETINGS_BASE_URL is not set: no share links)"}`);
@@ -130,6 +144,7 @@ async function main() {
     },
     agent: agent.make,
     agentNote: agent.note,
+    summarize: agent.summarizer ? (input) => agent.summarizer!.run(input) : null,
     checkChannel: async (guildId, channelId) => {
       const why = checkStatic(policy, guildId, channelId);
       if (why || !gateway) return why;
@@ -164,6 +179,8 @@ async function main() {
     sink,
     ready,
     defaultGuildId: policy.guildId,
+    // The same secret must not open both doors.
+    liveSecret: liveSecret && liveSecret !== secret ? liveSecret : "",
     // A start right after a wake waits for the gateway instead of failing.
     waitLive: async () => {
       if (!gateway) return null;
@@ -187,7 +204,10 @@ async function main() {
           resumedAt: iso(gateway?.liveness.resumedAt),
         },
         keepalive: keepalive.status(),
-        doc: agent.note ? { enabled: false, note: agent.note } : { enabled: true, model: configFromEnv().model },
+        doc: agent.note
+          ? { enabled: false, note: agent.note }
+          : { enabled: true, model: configFromEnv().model, editorModel: configFromEnv().editorModel, summaryModel: agent.summarizer?.config.model ?? null, vocabularyTerms: agent.vocabTerms },
+        live: { enabled: !!liveSecret && liveSecret !== secret },
         meetings: manager.active().map((m) => ({ id: m.id, status: m.status })),
         sink: { kind: sink.kind, location: sink.location },
         publish: pub.publisher ? pub.publisher.status() : { enabled: false, note: "PUBLISH_GIT_REMOTE is not set" },

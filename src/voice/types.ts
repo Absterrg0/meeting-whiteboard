@@ -1,4 +1,5 @@
 /** Shared types for the Discord meeting service (src/voice). */
+import type { Usage } from "../agent/llm.js";
 
 export type MeetingStatus = "joining" | "recording" | "finalizing" | "done" | "failed";
 
@@ -40,8 +41,21 @@ export interface MeetingOutputs {
   state: string | null;
   events: string | null;
   diagram: string | null;
+  /** The end-of-meeting summary (markdown and structured), absent in older manifests. */
+  summary?: string | null;
+  summaryJson?: string | null;
   /** Why the doc is missing when the transcript is there (no model key, agent failure). */
   docNote: string | null;
+}
+
+/** Model roles a meeting pays for. */
+export const USAGE_ROLES = ["scribe", "editor", "consolidation", "review", "decider", "summary"] as const;
+export type UsageRole = (typeof USAGE_ROLES)[number];
+
+/** Token usage and estimated USD per role, for the live pass, the final pass and the summary together. */
+export interface MeetingUsage {
+  byRole: Record<UsageRole, Usage>;
+  total: Usage;
 }
 
 /** The two pushes to the meetings repo (src/voice/publish.ts). */
@@ -78,5 +92,7 @@ export interface MeetingManifest {
   resumes: number;
   final: { progress: number; startedAt: string | null; finishedAt: string | null; lines: number } | null;
   outputs: MeetingOutputs;
+  /** Model spend so far (absent in older manifests). */
+  usage?: MeetingUsage;
   error: string | null;
 }
