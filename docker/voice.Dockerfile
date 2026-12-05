@@ -10,6 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 RUN pnpm install --frozen-lockfile
 COPY tsconfig.json ./
 COPY src ./src
+COPY scripts/voice-offline-demo.ts ./scripts/
 RUN pnpm voice:build && pnpm prune --prod
 
 FROM node:22-bookworm-slim

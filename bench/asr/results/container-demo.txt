@@ -1,0 +1,78 @@
+[asr] loaded large-v3-turbo (int8, 6 threads) in 2.5s
+[asr] listening on 127.0.0.1:8799 (model large-v3-turbo, 6 threads, peak rss 1732 MB)
+[asr] ASR worker ready: large-v3-turbo, 1732 MB
+info  [20261205-124853-29046f] recording in channel 910000000000000200
+
+played 12 turns (130 s); waiting for live transcription...
+info  [20261205-124853-29046f] channel empty; leaving in 3s unless someone joins
+info  [20261205-124853-29046f] stopping (empty)
+info  [20261205-124853-29046f] done: 12 lines, no doc (demo: transcript only)
+
+--- live vs final, per turn ---
+
+[0.0 s] Asha
+  ref:   वैज्ञानिकों का मानना है कि ओसेलोट्स गंध के द्वारा जानवरों का पीछा करते और खाते (शिकार) हैं, यह सूँघते हुए कि वे ज़मीन पर कहाँ रहे होंगे।
+  live:  ज्यानिकों का मानना है कि उसे लोट्स गंद के द्वारा जानवरों का पीछा करते और खाते हैं। ये सूंते हुए कि वे जमीन पर कहां रहे हूंगे।
+  final: ज्यानिकों का मानना है कि उसे लोट्स गंद के द्वारा जानवरों का पीछा करते और खाते हैं, ये सूमते हुए कि वे जमीन पर कहां रहे हुँगे
+
+[11.3 s] Ben
+  ref:   Now widely available throughout the archipelago, Javanese cuisine features an array of simply seasoned dishes, the predominant flavorings the Javanese favor being peanuts, chillies, sugar (especially Javanese coconut sugar) and various aromatic spices.
+  live:  Now widely available throughout the archipelago, Japanese cuisine features an array of simply seasoned dishes, the predominant flavorings the Japanese favor being peanut chilies, sugar, especially Japanese coconut sugar, and various aromatic spices.
+  final: Now widely available throughout the archipelago, Japanese cuisine features an array of simply-seasoned dishes, the predominant flavorings the Japanese favor being peanut chilies, sugar, especially Japanese coconut sugar, and various aromatic spices.
+
+[28.6 s] Chetan
+  ref:   तो synaptic package manager का उपयोग करके impress को संस्थापित कर सकते हैं
+  live:  तो Synaptic Packet Manager का उप्यूग करके, Impress questions थापित कर सकते हैं.
+  final: Synaptic Packet Manager का उप्योग करके, IMPRESS को स्थापित कर सकते हैं
+
+[34.2 s] Asha
+  ref:   जब घायलों को लड़ाई बंद होने के बाद अस्पताल ले जाया गया, तो लगभग 40 अन्य बचे हुए कैदी यार्ड में रुके और अपनी कोठरियों में लौटने से इनकार कर दिया.
+  live:  जब घायलों को लडाई बंद होने के बाद अस्पताल ले जाया गया तो लबबक 40, अन्य बचे हुए कैदी याड में रुके और अपनी कोटरियों में लोटने से इंकान कर दिया।
+  final: जब घायलों को लड़ाई बंद होने के बाद अस्पताल ले जाया गया तो लबबक 40, अन्य बचे हुए कैदी याड में रुके और अपनी कोटरियों में लोटने से इंकान कर दिया।
+
+[48.8 s] Ben
+  ref:   The major religion in Moldova is Orthodox Christian.
+  live:  The major religion in Moldova is Orthodox Christian.
+  final: The major religion in Moldova is Orthodox Christian.
+
+[54.8 s] Chetan
+  ref:   तीन bullet प्वॉइंट्स के साथ एक text box बनाएँ
+  live:  एक text box बनाए, text को,
+  final: एक Text Box बनाए, Text को Accept किया जाता है
+
+[59.3 s] Asha
+  ref:   पूर्व हाउस स्पीकर न्यूट गिंग्रिच, टेक्सास के गर्वनर रिक पैरी, और कांग्रेसवुमन मिशेल बैचमैन ने क्रमश: चौथा, पाँचवाँ और छठा स्थान हासिल किया.
+  live:  पूर्व house speaker, Newt, Grinkich, Texas के governor Rick Perry और Congresswoman Michelle, Batchman ने क्रमशा, 4, 5 और 6 इस्थान हाशिल किया।
+  final: पूर्व, House Speaker, Newt, Grinkich, Taxas के Governor, Rick Perry और Congress, Woman, Michelle, Batch, Man, ने क्रमशा, चौथा, पांचवा और छटा इस्थान हासिल किया
+
+[74.5 s] Ben
+  ref:   Eventually, wooden wheels were replaced by iron wheels. In 1767, the first full-iron rails were introduced.
+  live:  Eventually, wooden wheels were replaced by iron wheels. In 1767, the first full iron rails were introduced.
+  final: Eventually, wooden wheels were replaced by iron wheels, and in 1767, the first full iron rails were introduced.
+
+[84.1 s] Chetan
+  ref:   font name का उपयोग आपकी इच्छा के अनुसार text में font के प्रकार को बदलने और चुनने के लिए किया जाता है
+  live:  set किया जाता है. Font name का उपयोग आपकी 96.4 text में ford के प्रकार को बदले और चुद्दे के लिए किया जाता है.
+  final: Font Name का उप्योग आपकी 96 अनुसार Text वे Ford के प्रकार को बदलने और चुद्दे के लिए किया जाता है
+
+[92.6 s] Asha
+  ref:   रॉबिन उथप्पा ने केवल 41 गेंदों में 11 चौकों और 2 छक्कों की मदद से 70 रन बना कर पारी का सर्वोच्च स्कोर बनाया.
+  live:  रॉबिन उथपपा ने केवल 41 गेंदों में 11 चौकों और 2 चौकों की मदद से 70 रन बनाकर पारी का सर्वोचे स्कूर बनाया।
+  final: रॉबिन उथपपा ने केवल 41 गेंदों में 11 चौको और दो चौकों की मदद से 70 रन बना कर पारी का सर्वच स्कूर बनाया
+
+[103.1 s] Ben
+  ref:   Israel demands an ongoing military presence in the valley for ten years once an agreement is signed while the PA agrees to leave such presence only for five years.
+  live:  Israel demands an ongoing military presence in the valley for 10 years once an agreement is signed while the PA agrees to leave such presence only for 5 years.
+  final: Israel demands an ongoing military presence in the valley for 10 years, once an agreement is signed while the PA agrees to leave such presence only for 5 years.
+
+[119.4 s] Chetan
+  ref:   spoken tutorial project team कार्यशालाओं का आयोजन करती है और ऑनलाइन टेस्ट पास करने वालों को प्रमाण पत्र भी देते हैं
+  live:  Tutorial Project team कारे शालाओं का आये जन करती है और Online Test Pass करने वालों को प्रमाण पत्र भी देते हैं। अधिक जानकारे खेली अधिक जानकारे �
+  final: Tutorial Project Team कारेशालाओं का आये जन करती है और online test pass करने वालों को प्रमाणपत्र भी देते हैं। आदें जानकारे ही ली, आदें ज
+
+lines: live 12, final 12
+WER (rough, against the dataset references): live 31.5%, final 31.5%
+live transcription finished 2.2 s after the last word; final pass took 49.5 s for 130 s of call
+peak RSS: worker 2059 MB, node 96 MB, both at once 2151 MB
+cgroup memory.peak 2064 MB (memory.max 5.0 GB)
+outputs: /tmp/voice-demo-hpOgvy/meetings/20261205-124853-29046f

@@ -8,7 +8,7 @@ import urllib.request
 import numpy as np
 import pytest
 
-from meeting_asr.engine import ChunkBuilder, clean_segments, collapse_repeats, locate, split_by_timestamps
+from meeting_asr.engine import ChunkBuilder, Span, clean_segments, collapse_repeats, locate, span_times, split_by_timestamps
 from meeting_asr.jobs import FINAL, LIVE, WorkQueue
 from meeting_asr.presets import SAMPLE_RATE
 from meeting_asr.server import App, serve
@@ -189,3 +189,18 @@ def test_server_refuses_paths_outside_the_data_dir(server):
     spec = {"tracks": [{"speaker": "1", "utterances": [{"start": 0, "path": "/etc/passwd", "offset": 0, "bytes": 10}]}]}
     code, body = call(base + "/v1/jobs", json.dumps(spec).encode())
     assert code == 400 and "outside" in body["error"]
+
+
+def test_segment_times_stay_inside_their_own_utterance():
+    # Utterance 1 is chunk 4.5-8.5 s but meeting 200-204 s. Whisper says the segment starts at
+    # 4.2 s, in the gap: it must start at 200 s, not at utterance 0's 104.2 s.
+    spans = [Span(0.0, 4.0, 100.0, 0), Span(4.5, 8.5, 200.0, 1)]
+    s = locate(spans, (4.2 + 8.0) / 2)
+    assert s.utt == 1
+    assert span_times(s, 4.2, 8.0) == (200.0, 203.5)
+    assert span_times(s, 4.6, 9.9) == pytest.approx((200.1, 204.0))
+
+
+def test_single_character_runs_are_dropped():
+    assert collapse_repeats("only for 5 years. AAAAAAAA!") == "only for 5 years."
+    assert collapse_repeats("hmmmm okay") == "hmmmm okay"  # a held letter inside a word stays

@@ -18,6 +18,7 @@ languages (default en, hi): the most likely of those wins.
 from __future__ import annotations
 
 import bisect
+import re
 import logging
 import time
 from dataclasses import dataclass
@@ -114,6 +115,14 @@ def clean_segments(segs: List[Tuple[float, float, str]], duration: float) -> Lis
     return out
 
 
+def span_times(span: Span, s0: float, s1: float) -> Tuple[float, float]:
+    """Chunk times [s0, s1] as meeting times, clamped to the span's own stretch of audio."""
+    length = span.c1 - span.c0
+    a = min(max(0.0, s0 - span.c0), length)
+    b = min(max(a, s1 - span.c0), length)
+    return span.m0 + a, span.m0 + b
+
+
 def locate(spans: List[Span], t: float) -> Span:
     """The span a chunk time falls in (or the nearest one before it)."""
     i = bisect.bisect_right([s.c0 for s in spans], t) - 1
@@ -161,7 +170,8 @@ def collapse_repeats(text: str, max_n: int = 10) -> str:
     ("text box banaye, text ko ek text box banaye, text ko ..."). A run of the same 1-3 words
     three or more times, or of 4+ words two or more times, is cut to one copy.
     """
-    words = text.split()
+    # One character held for a whole word ("AAAAAAAA!") is a hallucination on silence.
+    words = [w for w in text.split() if not re.fullmatch(r"(\w)\1{4,}\W*", w)]
     norm = [w.strip(_PUNCT).lower() for w in words]
     for n in range(1, max_n + 1):
         i = 0
@@ -426,12 +436,11 @@ class Engine:
 
                 lang, _prob, segs = run(one) if run else one()
                 for s0, s1, text in segs:
-                    # A segment belongs to the utterance its middle falls in.
+                    # A segment belongs to the utterance its middle falls in, and its times are
+                    # taken within that utterance (Whisper's boundaries can fall in the gap
+                    # between two joined utterances, which may be minutes apart in the call).
                     span = locate(spans, (s0 + s1) / 2)
-                    first = locate(spans, s0)
-                    m_start = first.m0 + max(0.0, s0 - first.c0)
-                    end_span = locate(spans, max(s0, s1 - 0.01))
-                    m_end = end_span.m0 + max(0.0, min(s1, end_span.c1) - end_span.c0)
+                    m_start, m_end = span_times(span, s0, s1)
                     texts.setdefault(span.utt, []).append(text)
                     b = bounds.setdefault(span.utt, [m_start, m_end])
                     b[0], b[1] = min(b[0], m_start), max(b[1], m_end)

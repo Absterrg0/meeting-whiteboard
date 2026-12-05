@@ -1,0 +1,13 @@
+# For hosts where Docker's bridge network does not work (on this Maritime VM, iptables has no
+# `raw` table, so bridged containers fail to start). Use host networking instead:
+#   docker compose -f docker-compose.yml -f docker-compose.host-network.yml up -d --build
+# The service then listens on the host directly: set VOICE_HOST in .env to the private address
+# the watcher uses (e.g. the Tailscale IP), or 127.0.0.1. The ASR worker uses 127.0.0.1:8791.
+services:
+  kakashi:
+    build:
+      network: host
+    network_mode: host
+    ports: !reset []
+    environment:
+      VOICE_HOST: ${VOICE_HOST:-127.0.0.1}

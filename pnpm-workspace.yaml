@@ -1,2 +1,4 @@
 allowBuilds:
   '@discordjs/opus': true
+  # esbuild's postinstall only checks its binary, which comes from @esbuild/linux-x64.
+  esbuild: false
