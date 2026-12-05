@@ -12,14 +12,17 @@
  *    next "speaking" event subscribes again (counted in stats().resubscribes);
  *  - ignores bots, itself and IGNORE_USER_IDS before decoding anything;
  *  - presence = humans in the channel, from voice state updates;
- *  - on a dropped connection, waits 5 s for the library to reconnect, then rejoins up to 3 times.
+ *  - on a dropped connection, waits 5 s for the library to reconnect, then rejoins up to 3 times;
+ *  - after the sandbox wakes from a pause, confirms the gateway (wake.ts) before it reads voice
+ *    states, joins or rejoins.
  */
 import { createRequire } from "node:module";
 import { EndBehaviorType, entersState, joinVoiceChannel, VoiceConnectionStatus, type VoiceConnection } from "@discordjs/voice";
 import { ChannelType, Client, Events, GatewayIntentBits, type Guild, type GuildMember, type VoiceBasedChannel, type VoiceState } from "discord.js";
 import { Downsampler48to16 } from "./audio.js";
-import type { ChannelFacts } from "./policy.js";
+import { findVoiceChannel, type ChannelFacts, type GuildVoiceLookup, type UserChannel } from "./policy.js";
 import type { VoiceSource, VoiceSourceHandlers } from "./source.js";
+import { GatewayLiveness } from "./wake.js";
 
 const require = createRequire(import.meta.url);
 const { OpusEncoder } = require("@discordjs/opus") as { OpusEncoder: new (rate: number, channels: number) => { decode(b: Buffer): Buffer } };
@@ -30,9 +33,17 @@ export interface DiscordOptions {
   log: (level: "info" | "warn" | "error", msg: string) => void;
 }
 
+/** The @discordjs/ws shard internals the wake recovery uses (not public API; checked at runtime). */
+interface WsShard {
+  heartbeat?: (requested?: boolean) => Promise<void>;
+  connection?: { terminate?: () => void } | null;
+}
+
 /** One gateway connection shared by every meeting. */
 export class DiscordGateway {
   readonly client: Client;
+  /** Wake detection and gateway confirmation (src/voice/wake.ts). */
+  readonly liveness: GatewayLiveness;
   private readyPromise: Promise<void> | null = null;
   lastError: string | null = null;
 
@@ -43,9 +54,70 @@ export class DiscordGateway {
       this.lastError = e.message;
       opts.log("error", `discord: ${e.message}`);
     });
+    this.liveness = new GatewayLiveness({
+      isReady: () => this.client.isReady(),
+      probe: () => this.probe(),
+      reconnect: () => this.reconnect(),
+      log: opts.log,
+    });
+    this.client.on(Events.Raw, () => this.liveness.signal("dispatch"));
+    // discord.js reports heartbeat acks only through its debug log.
+    this.client.on(Events.Debug, (m) => {
+      if (m.includes("Heartbeat acknowledged")) this.liveness.signal("ack");
+    });
+    this.client.on(Events.ShardReady, () => this.liveness.signal("ready"));
+    this.client.on(Events.ShardResume, () => this.liveness.signal("ready"));
+  }
+
+  private wsShards(): WsShard[] {
+    const ws = (this.client.ws as unknown as { _ws?: { strategy?: { shards?: Map<number, WsShard> } } })._ws;
+    const shards = ws?.strategy?.shards;
+    return shards && typeof shards.values === "function" ? [...shards.values()] : [];
+  }
+
+  /** Ask Discord for a heartbeat ack on every shard. */
+  private probe(): void {
+    const shards = this.wsShards().filter((s) => typeof s.heartbeat === "function");
+    if (shards.length) for (const s of shards) void s.heartbeat!(true).catch(() => {});
+    else (this.client.ws as unknown as { broadcast(p: unknown): void }).broadcast({ op: 1, d: null });
+  }
+
+  /** Drop the gateway sockets; @discordjs/ws then resumes the session or identifies again. */
+  private reconnect(): void {
+    const shards = this.wsShards().filter((s) => typeof s.connection?.terminate === "function");
+    if (!shards.length) {
+      this.opts.log("warn", "discord: can't reach the gateway socket; waiting for discord.js to reconnect by itself");
+      return;
+    }
+    for (const s of shards) s.connection!.terminate!();
+  }
+
+  /**
+   * Resolves once the gateway is confirmed live: logged in, and after a wake from a pause, a
+   * heartbeat ack or a fresh READY/RESUMED. Throws after timeoutMs.
+   */
+  async ensureLive(timeoutMs = 30_000): Promise<void> {
+    this.login().catch(() => {});
+    if (await this.liveness.ensureLive(timeoutMs)) return;
+    throw new Error(`Discord gateway is not live${this.lastError ? `: ${this.lastError}` : ""} (waited ${Math.round(timeoutMs / 1000)} s)`);
+  }
+
+  /** The voice channel the user is in now, or null. */
+  async userVoiceChannel(guildId: string, userId: string): Promise<UserChannel | null> {
+    await this.ensureLive();
+    const guild = await this.client.guilds.fetch(guildId).catch(() => null);
+    if (!guild) throw new Error(`Kakashi is not in guild ${guildId}`);
+    return findVoiceChannel(guild as unknown as GuildVoiceLookup, userId);
+  }
+
+  /** A channel's name from the cache, or null. */
+  channelName(guildId: string, channelId: string): string | null {
+    const c = this.client.guilds.cache.get(guildId)?.channels.cache.get(channelId);
+    return c && "name" in c ? c.name : null;
   }
 
   login(): Promise<void> {
+    this.liveness.start();
     if (!this.readyPromise) {
       this.readyPromise = new Promise<void>((resolve, reject) => {
         this.client.once(Events.ClientReady, (c) => {
@@ -72,7 +144,7 @@ export class DiscordGateway {
 
   /** What the channel policy needs to know about a channel (src/voice/policy.ts). */
   async channelFacts(guildId: string, channelId: string): Promise<ChannelFacts> {
-    await this.login();
+    await this.ensureLive();
     const guild = await this.client.guilds.fetch(guildId).catch(() => null);
     if (!guild) return { exists: false, voice: false, stage: false, afkChannelId: null };
     const channel = await guild.channels.fetch(channelId).catch(() => null);
@@ -89,6 +161,7 @@ export class DiscordGateway {
   }
 
   async destroy(): Promise<void> {
+    this.liveness.stop();
     await this.client.destroy();
   }
 }
@@ -111,7 +184,8 @@ class DiscordVoiceSource implements VoiceSource {
   async start(h: VoiceSourceHandlers): Promise<void> {
     this.h = h;
     this.stopped = false;
-    await this.gw.login();
+    // After a wake from a pause the gateway must be confirmed live before the join is sent.
+    await this.gw.ensureLive();
     const client = this.gw.client;
     this.guild = await client.guilds.fetch(this.guildId);
     const channel = await this.guild.channels.fetch(this.channelId);
@@ -234,6 +308,8 @@ class DiscordVoiceSource implements VoiceSource {
           this.counters.reconnects++;
           this.h?.onLog("warn", `voice connection lost; rejoining (${rejoins}/3)`);
           await new Promise((r) => setTimeout(r, 2000 * rejoins));
+          // The rejoin goes over the gateway, which may itself be recovering from a pause.
+          await this.gw.ensureLive().catch(() => {});
           if (!this.stopped) conn.rejoin();
         } else {
           this.h?.onDisconnect("voice connection lost and rejoining failed");

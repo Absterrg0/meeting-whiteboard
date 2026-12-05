@@ -36,6 +36,35 @@ export interface ChannelFacts {
   afkChannelId: string | null;
 }
 
+/** The parts of a discord.js Guild that findVoiceChannel reads. */
+export interface GuildVoiceLookup {
+  voiceStates: {
+    cache: { get(userId: string): { channelId: string | null } | undefined };
+    fetch(userId: string, opts: { force: boolean }): Promise<{ channelId: string | null }>;
+  };
+  channels: {
+    cache: { get(id: string): { name: string } | undefined };
+    fetch(id: string): Promise<{ name: string } | null>;
+  };
+}
+
+export interface UserChannel {
+  channelId: string;
+  channelName: string | null;
+}
+
+/**
+ * The voice channel a user is in: the gateway's voice-state cache first, then Discord's REST
+ * endpoint (404 when the user is not in voice). Null when they are in no voice channel.
+ */
+export async function findVoiceChannel(guild: GuildVoiceLookup, userId: string): Promise<UserChannel | null> {
+  let channelId = guild.voiceStates.cache.get(userId)?.channelId ?? null;
+  if (!channelId) channelId = (await guild.voiceStates.fetch(userId, { force: true }).catch(() => null))?.channelId ?? null;
+  if (!channelId) return null;
+  const channel = guild.channels.cache.get(channelId) ?? (await guild.channels.fetch(channelId).catch(() => null));
+  return { channelId, channelName: channel?.name ?? null };
+}
+
 export function checkFacts(channelId: string, f: ChannelFacts): string | null {
   if (!f.exists) return `channel ${channelId} not found (or Kakashi can't see it)`;
   if (!f.voice) return `channel ${channelId} is not a voice channel`;

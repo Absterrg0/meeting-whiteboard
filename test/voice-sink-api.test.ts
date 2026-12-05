@@ -43,7 +43,7 @@ describe("secret check", () => {
 });
 
 describe("start body", () => {
-  it("needs three Discord IDs as strings", () => {
+  it("channel form: guildId and channelId are Discord IDs as strings", () => {
     expect(validStart({ guildId: "123456789012345678", channelId: "223456789012345678", requestedBy: "323456789012345678" })).toEqual({
       guildId: "123456789012345678",
       channelId: "223456789012345678",

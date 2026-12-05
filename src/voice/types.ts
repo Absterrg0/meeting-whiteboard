@@ -49,6 +49,8 @@ export interface MeetingManifest {
   id: string;
   guildId: string;
   channelId: string;
+  /** The voice channel's name when the meeting started (absent in older manifests). */
+  channelName?: string | null;
   requestedBy: string;
   title: string;
   status: MeetingStatus;

@@ -77,6 +77,8 @@ New code is under `src/voice/` (Node) and `asr/` (Python). The existing session,
 | `src/voice/segmenter.ts` | Per speaker: joins 20 ms frames into utterances. An utterance ends after 0.8 s without packets, or at 20 s at the next short pause (hard cut at 28 s). Gaps inside an utterance are filled with silence. |
 | `src/voice/source.ts` | The `VoiceSource` interface: per-user audio frames plus presence (how many humans are in the channel). Tests use a fake source. |
 | `src/voice/discord.ts` | `DiscordVoiceSource`: discord.js gateway, `@discordjs/voice` join and receive, Opus decode, display names from voice states, presence from voice state updates. Ignores bots and `IGNORE_USER_IDS`. |
+| `src/voice/wake.ts` | Detects a wake from a sandbox pause (a 2 s timer tick more than 10 s late), then confirms the gateway with a heartbeat ack or a fresh READY/RESUMED, and drops the socket to force a reconnect if neither arrives within 5 s. |
+| `src/voice/keepalive.ts` | Optional `KEEPALIVE_URL`: while a meeting is active or finalizing, GETs the sandbox's own `/health` through its private port URL every 60 s so the sandbox does not pause. |
 | `src/voice/asrClient.ts` | HTTP client for the worker, and the supervisor that spawns and restarts it. |
 | `src/voice/sink.ts` | The `MeetingSink` interface and `LocalDirSink`. |
 | `src/voice/meeting.ts` | One call: source, segmenters, audio store, live ASR, the `MeetingSession`, checkpoints, the empty-channel timer, stop, finalize, resume. |
@@ -125,8 +127,8 @@ All routes except `/health` need `X-Meeting-Secret: <MEETING_SECRET>`. The check
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user}}` |
-| `POST /meetings/start` | `{guildId, channelId, requestedBy}` (Discord snowflakes as strings) | `201 {id, status}` for a new meeting. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready. |
+| `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user, lastEventAt, resumedAt}, keepalive: {enabled, running, lastOkAt, lastError}}` |
+| `POST /meetings/start` | `{guildId, channelId, requestedBy}`, or `{userId, requestedBy}` with optional `guildId` (default `DISCORD_GUILD_ID`) to start in the voice channel that user is in. IDs are Discord snowflakes as strings; `requestedBy` is a user ID or display name. | `201 {id, status, channelId, channelName, ...}` for a new meeting. `404 {error, userId, guildId}` if that user is in no voice channel of the guild. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready, or the gateway is not live 30 s after a wake. |
 | `POST /meetings/:id/stop` | none | `202 {id, status: "finalizing"}`. Idempotent. `404` if unknown. |
 | `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, live: {...}}, error}`. Paths are absolute paths on the server. |
 | `GET /meetings` | | recent meetings, same shape without the large fields |

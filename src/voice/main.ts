@@ -13,6 +13,7 @@ import { hasKey, parseModel } from "../agent/llm.js";
 import { createApi } from "./api.js";
 import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { DiscordGateway } from "./discord.js";
+import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
 import { DEFAULT_MEETING_CONFIG, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
@@ -84,6 +85,10 @@ async function main() {
   const agent = agentSetup();
   if (agent.note) log("warn", `doc agent off: ${agent.note}. Transcripts are still recorded.`);
   const sink = new LocalDirSink(sinkDir);
+  // KEEPALIVE_URL holds a token: never log it.
+  const keepalive = new KeepAlive({ url: env.KEEPALIVE_URL, busy: () => manager.busy(), log });
+  if (keepalive.enabled) log("info", "keepalive on: pings its own /health every 60 s while a meeting is active or finalizing");
+  else if (!env.KEEPALIVE_URL?.trim()) log("info", "keepalive off (KEEPALIVE_URL not set)");
   const manager = new MeetingManager({
     meetingsDir,
     sink,
@@ -99,6 +104,9 @@ async function main() {
       if (why || !gateway) return why;
       return checkFacts(channelId, await gateway.channelFacts(guildId, channelId));
     },
+    findUserChannel: gateway ? (guildId, userId) => gateway.userVoiceChannel(guildId, userId) : undefined,
+    channelName: (guildId, channelId) => gateway?.channelName(guildId, channelId) ?? null,
+    onActivity: () => keepalive.kick(),
     log,
     maxConcurrent: num("MAX_CONCURRENT_MEETINGS", 2),
     config: {
@@ -117,18 +125,36 @@ async function main() {
     return null;
   };
 
+  const iso = (t: number | null | undefined) => (t ? new Date(t).toISOString() : null);
   const app = createApi({
     manager,
     secret,
     sink,
     ready,
+    defaultGuildId: policy.guildId,
+    // A start right after a wake waits for the gateway instead of failing.
+    waitLive: async () => {
+      if (!gateway) return null;
+      return gateway.ensureLive(30_000).then(
+        () => null,
+        (e: Error) => e.message,
+      );
+    },
     health: async () => {
       const a = await asr.health().catch((e: Error) => ({ ok: false, error: e.message }));
       return {
         ok: ready() === null,
         notReady: ready(),
         asr: a,
-        discord: { ready: gateway?.ready ?? false, user: gateway?.userTag ?? null, guild: policy.guildId, tokenSet: !!gateway },
+        discord: {
+          ready: gateway?.ready ?? false,
+          user: gateway?.userTag ?? null,
+          guild: policy.guildId,
+          tokenSet: !!gateway,
+          lastEventAt: iso(gateway?.liveness.lastEventAt),
+          resumedAt: iso(gateway?.liveness.resumedAt),
+        },
+        keepalive: keepalive.status(),
         doc: agent.note ? { enabled: false, note: agent.note } : { enabled: true, model: configFromEnv().model },
         meetings: manager.active().map((m) => ({ id: m.id, status: m.status })),
         sink: { kind: sink.kind, location: sink.location },
@@ -155,6 +181,7 @@ async function main() {
     closing = true;
     log("info", `${sig}: checkpointing and leaving`);
     server.close();
+    keepalive.stop();
     await manager.shutdown();
     await gateway?.destroy().catch(() => {});
     await supervisor?.stop();

@@ -34,7 +34,20 @@ export interface HealthInfo {
   (): Promise<Record<string, unknown>>;
 }
 
-export function createApi(opts: { manager: MeetingManager; secret: string; health: HealthInfo; sink: MeetingSink; ready: () => string | null }) {
+export interface ApiOptions {
+  manager: MeetingManager;
+  secret: string;
+  health: HealthInfo;
+  sink: MeetingSink;
+  /** Why a start can't run now (Discord or the ASR not ready), or null. */
+  ready: () => string | null;
+  /** Waits (up to ~30 s) for a confirmed live Discord gateway, e.g. right after a wake; returns why not, or null. */
+  waitLive?: () => Promise<string | null>;
+  /** guildId for the {userId} start form when the body has none (DISCORD_GUILD_ID). */
+  defaultGuildId?: string | null;
+}
+
+export function createApi(opts: ApiOptions) {
   const { manager } = opts;
   const app = new Hono();
   app.use("*", requireSecret(opts.secret));
@@ -43,18 +56,22 @@ export function createApi(opts: { manager: MeetingManager; secret: string; healt
 
   app.post("/meetings/start", async (c) => {
     const body = await c.req.json().catch(() => null);
-    const v = validStart(body);
+    const v = validStart(body, opts.defaultGuildId ?? null);
     if (typeof v === "string") return c.json({ error: v }, 400);
+    const notLive = await opts.waitLive?.();
+    if (notLive) return c.json({ error: notLive }, 503);
     const notReady = opts.ready();
     if (notReady) return c.json({ error: notReady }, 503);
-    const r = await manager.start(v.guildId, v.channelId, v.requestedBy);
+    const r = v.userId !== undefined ? await manager.startForUser(v.guildId, v.userId, v.requestedBy) : await manager.start(v.guildId, v.channelId, v.requestedBy);
     switch (r.kind) {
+      case "not-in-voice":
+        return c.json({ error: r.error, userId: v.userId, guildId: v.guildId }, 404);
       case "created":
         return c.json(r.meeting.view(), 201);
       case "existing":
         return c.json(r.meeting.view(), 200);
       case "conflict":
-        return c.json({ error: `this guild already has a meeting in channel ${r.meeting.manifest.channelId}`, id: r.meeting.id }, 409);
+        return c.json({ error: `this guild already has a meeting in channel ${r.meeting.manifest.channelId}`, id: r.meeting.id, channelId: r.meeting.manifest.channelId }, 409);
       case "busy":
         return c.json({ error: r.error }, 503);
       case "refused":

@@ -9,6 +9,8 @@ import type { AgentRuntime } from "../agent/index.js";
 import type { AsrApi } from "./asrClient.js";
 import { Meeting, newManifest, type Logger, type MeetingConfig, type MeetingDeps } from "./meeting.js";
 import type { MeetingSink } from "./sink.js";
+import type { UserChannel } from "./policy.js";
+import type { MeetingManifest } from "./types.js";
 import type { VoiceSourceFactory } from "./source.js";
 
 export interface ManagerDeps {
@@ -26,6 +28,12 @@ export interface ManagerDeps {
   rebuildDoc?: MeetingDeps["rebuildDoc"];
   /** Whether Kakashi may take notes in this channel (src/voice/policy.ts); null = yes. */
   checkChannel?: (guildId: string, channelId: string) => Promise<string | null>;
+  /** The voice channel a user is in now (gateway voice states); null = in none. */
+  findUserChannel?: (guildId: string, userId: string) => Promise<UserChannel | null>;
+  /** A channel's name from the cache, for the status; null if unknown. */
+  channelName?: (guildId: string, channelId: string) => string | null;
+  /** Called when a meeting is created or resumed (starts the keepalive). */
+  onActivity?: () => void;
 }
 
 export type StartResult =
@@ -34,17 +42,44 @@ export type StartResult =
   | { kind: "conflict"; meeting: Meeting }
   | { kind: "busy"; error: string }
   | { kind: "refused"; error: string }
+  | { kind: "not-in-voice"; error: string }
   | { kind: "failed"; meeting: Meeting; error: string };
 
 const SNOWFLAKE = /^\d{15,21}$/;
 
-export function validStart(body: unknown): { guildId: string; channelId: string; requestedBy: string } | string {
-  if (!body || typeof body !== "object") return "expected a JSON object";
+export interface MeetingSummary {
+  id: string;
+  status: string;
+  startedAt: string;
+  guildId: string;
+  channelId: string;
+  channelName: string | null;
+}
+
+export type StartRequest = { guildId: string; requestedBy: string } & ({ channelId: string; userId?: undefined } | { userId: string; channelId?: undefined });
+
+/**
+ * Two forms: {guildId, channelId, requestedBy} or {userId, requestedBy, guildId?}. In the user form
+ * guildId defaults to defaultGuildId (DISCORD_GUILD_ID). requestedBy is a user ID or display name.
+ */
+export function validStart(body: unknown, defaultGuildId: string | null = null): StartRequest | string {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "expected a JSON object";
   const b = body as Record<string, unknown>;
-  for (const k of ["guildId", "channelId", "requestedBy"]) {
-    if (typeof b[k] !== "string" || !SNOWFLAKE.test(b[k] as string)) return `${k} must be a Discord ID (a string of digits)`;
+  const id = (k: string) => (typeof b[k] === "string" && SNOWFLAKE.test(b[k] as string) ? (b[k] as string) : null);
+  if (b.channelId !== undefined && b.userId !== undefined) return "give channelId or userId, not both";
+  if (b.channelId === undefined && b.userId === undefined) return "give channelId (a voice channel) or userId (start in that user's voice channel)";
+  if (typeof b.requestedBy !== "string" || !b.requestedBy.trim() || b.requestedBy.length > 100) return "requestedBy must be a non-empty string (a user ID or display name, at most 100 characters)";
+  const requestedBy = b.requestedBy.trim();
+  if (b.userId !== undefined) {
+    const userId = id("userId");
+    if (!userId) return "userId must be a Discord ID (a string of digits)";
+    if (b.guildId !== undefined && !id("guildId")) return "guildId must be a Discord ID (a string of digits)";
+    const guildId = id("guildId") ?? defaultGuildId;
+    if (!guildId) return "guildId is required (DISCORD_GUILD_ID is not set)";
+    return { guildId, userId, requestedBy };
   }
-  return { guildId: b.guildId as string, channelId: b.channelId as string, requestedBy: b.requestedBy as string };
+  for (const k of ["guildId", "channelId"]) if (!id(k)) return `${k} must be a Discord ID (a string of digits)`;
+  return { guildId: b.guildId as string, channelId: b.channelId as string, requestedBy };
 }
 
 export class MeetingManager {
@@ -68,16 +103,34 @@ export class MeetingManager {
     return [...this.meetings.values()].filter((m) => m.status === "joining" || m.status === "recording");
   }
 
-  start(guildId: string, channelId: string, requestedBy: string): Promise<StartResult> {
+  /** Meetings that still need the process awake: joining, recording or finalizing. */
+  busy(): boolean {
+    return [...this.meetings.values()].some((m) => m.status === "joining" || m.status === "recording" || m.status === "finalizing");
+  }
+
+  start(guildId: string, channelId: string, requestedBy: string, channelName?: string | null): Promise<StartResult> {
     // Two start calls for the same guild at once (the watcher retrying) get the same answer.
     const pending = this.starting.get(guildId);
     if (pending) return pending.then((r) => (r.kind === "created" && r.meeting.manifest.channelId === channelId ? { kind: "existing", meeting: r.meeting } : r));
-    const p = this.doStart(guildId, channelId, requestedBy).finally(() => this.starting.delete(guildId));
+    const p = this.doStart(guildId, channelId, requestedBy, channelName).finally(() => this.starting.delete(guildId));
     this.starting.set(guildId, p);
     return p;
   }
 
-  private async doStart(guildId: string, channelId: string, requestedBy: string): Promise<StartResult> {
+  /** Start in the voice channel the user is in now. */
+  async startForUser(guildId: string, userId: string, requestedBy: string): Promise<StartResult> {
+    if (!this.deps.findUserChannel) return { kind: "busy", error: "voice states are not available (no Discord gateway)" };
+    let found: UserChannel | null;
+    try {
+      found = await this.deps.findUserChannel(guildId, userId);
+    } catch (e) {
+      return { kind: "busy", error: (e as Error).message };
+    }
+    if (!found) return { kind: "not-in-voice", error: `user ${userId} is not in a voice channel in guild ${guildId}` };
+    return this.start(guildId, found.channelId, requestedBy, found.channelName);
+  }
+
+  private async doStart(guildId: string, channelId: string, requestedBy: string, channelName?: string | null): Promise<StartResult> {
     const running = this.active().find((m) => m.manifest.guildId === guildId);
     if (running) return running.manifest.channelId === channelId ? { kind: "existing", meeting: running } : { kind: "conflict", meeting: running };
     const refused = await this.deps.checkChannel?.(guildId, channelId);
@@ -86,8 +139,10 @@ export class MeetingManager {
     const now = new Date(this.deps.now?.() ?? Date.now());
     const id = `${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(3).toString("hex")}`;
     const manifest = newManifest(id, guildId, channelId, requestedBy, now, join(this.deps.meetingsDir, id));
+    manifest.channelName = channelName ?? this.deps.channelName?.(guildId, channelId) ?? null;
     const meeting = new Meeting(this.meetingDeps(guildId, channelId), manifest);
     this.meetings.set(id, meeting);
+    this.deps.onActivity?.();
     try {
       await meeting.start();
     } catch (e) {
@@ -113,6 +168,7 @@ export class MeetingManager {
         if (!files) continue;
         const m = Meeting.restore(this.meetingDeps(manifest.guildId, manifest.channelId), files);
         this.meetings.set(id, m);
+        this.deps.onActivity?.();
         await m.resume();
         resumed.push(id);
       } catch (e) {
@@ -123,10 +179,11 @@ export class MeetingManager {
   }
 
   /** Recent meetings from the sink plus the ones in memory. */
-  async list(): Promise<ReturnType<Meeting["view"]>[] | { id: string; status: string; startedAt: string; guildId: string; channelId: string }[]> {
-    const out = new Map<string, { id: string; status: string; startedAt: string; guildId: string; channelId: string }>();
-    for (const { id, manifest } of await this.deps.sink.list()) out.set(id, { id, status: manifest.status, startedAt: manifest.startedAt, guildId: manifest.guildId, channelId: manifest.channelId });
-    for (const m of this.meetings.values()) out.set(m.id, { id: m.id, status: m.status, startedAt: m.manifest.startedAt, guildId: m.manifest.guildId, channelId: m.manifest.channelId });
+  async list(): Promise<MeetingSummary[]> {
+    const out = new Map<string, MeetingSummary>();
+    const summary = (m: MeetingManifest): MeetingSummary => ({ id: m.id, status: m.status, startedAt: m.startedAt, guildId: m.guildId, channelId: m.channelId, channelName: m.channelName ?? null });
+    for (const { id, manifest } of await this.deps.sink.list()) out.set(id, { ...summary(manifest), id });
+    for (const m of this.meetings.values()) out.set(m.id, summary(m.manifest));
     return [...out.values()].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1)).slice(0, 100);
   }
 

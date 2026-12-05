@@ -606,6 +606,7 @@ export class Meeting {
       id: m.id,
       guildId: m.guildId,
       channelId: m.channelId,
+      channelName: m.channelName ?? null,
       requestedBy: m.requestedBy,
       title: m.title,
       status: m.status,
