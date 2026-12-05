@@ -2,20 +2,20 @@
 
 How to run the meeting service on hp-4 (or any Linux box with Docker) and connect Kurama's watcher to it. The design is in [discord-voice-plan.md](discord-voice-plan.md).
 
-## 1. Create the kurama-scribe bot
+## 1. The bot: Kakashi
 
-This is a separate Discord application from Kurama, so its voice connection and permissions are its own.
+Kakashi is a separate Discord application from Kurama, so its voice connection and permissions are its own.
 
-1. https://discord.com/developers/applications → **New Application** → name it `kurama-scribe`.
-2. **Bot** → **Reset Token** → copy the token. This is `SCRIBE_DISCORD_TOKEN`.
-3. No privileged intents are needed. The bot uses only Guilds and Guild Voice States. Leave Server Members and Message Content off.
-4. Invite it to the KNOWIDEA server with View Channels and Connect (permissions `1049600`):
+- Application ID: `1578717717664633023` (not secret).
+- Invited to KNOWIDEA Technologies Ltd (guild `1454227059818762292`) with View Channels and Connect only (permissions `1049600`). It cannot send messages: Kurama posts the consent notice and the links. Re-invite link if needed:
 
-   ```
-   https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot&permissions=1049600
-   ```
+  ```
+  https://discord.com/oauth2/authorize?client_id=1578717717664633023&scope=bot&permissions=1049600
+  ```
 
-   It joins muted and never speaks. It must be able to see and connect to every voice channel it should take notes in.
+- No privileged intents. The code asks for Guilds and Guild Voice States only.
+- It joins muted, never speaks, and may join any voice channel of the guild except the AFK channel, which it reads from the server settings at runtime. `VOICE_CHANNEL_ALLOW` and `VOICE_CHANNEL_DENY` narrow that further; both are empty by default.
+- The token goes in `.env` as `DISCORD_BOT_TOKEN` (the file is gitignored). Without it the service starts, logs an error, `/health` says `DISCORD_BOT_TOKEN is not set`, and `/meetings/start` answers 503.
 
 ## 2. Configure
 
@@ -28,7 +28,8 @@ Edit `.env`:
 
 ```bash
 MEETING_SECRET=<openssl rand -hex 32>        # the watcher sends this in X-Meeting-Secret
-SCRIBE_DISCORD_TOKEN=<token from step 1>
+DISCORD_BOT_TOKEN=<Kakashi's bot token>
+DISCORD_GUILD_ID=1454227059818762292
 VOICE_BIND_ADDR=<hp-4's private address>     # e.g. its Tailscale IP; 127.0.0.1 if the watcher is on hp-4
 # For the doc (optional): a real key, or delete the placeholder line. Without a key the service
 # still records, transcribes and writes the transcript; the doc fields say why they are empty.
@@ -41,10 +42,10 @@ Everything else has defaults (`.env.example`, section "Discord voice notes"). Th
 
 ```bash
 docker compose up -d --build        # ~5 minutes the first time
-docker compose logs -f meeting-voice
+docker compose logs -f kakashi
 ```
 
-The first start downloads large-v3-turbo (about 1.6 GB) from Hugging Face into the `voice-models` volume. It is free and needs no account. Later starts load it from the volume in about 10 seconds. The service is ready when the log says `ASR worker ready` and `discord: logged in as kurama-scribe#...`:
+The first start downloads large-v3-turbo (about 1.6 GB) from Hugging Face into the `voice-models` volume. It is free and needs no account. Later starts load it from the volume in about 10 seconds. The service is ready when the log says `ASR worker ready` and `discord: logged in as Kakashi#...`:
 
 ```bash
 curl -s http://<VOICE_BIND_ADDR>:8790/health | jq
@@ -59,7 +60,7 @@ This plays recorded English, Hindi and code-mixed speakers through the whole pip
 ```bash
 python3 -m venv /tmp/bench && /tmp/bench/bin/pip install soundfile numpy pyarrow
 /tmp/bench/bin/python -I bench/asr/prepare.py --raw /tmp/asr-raw --out ./data/asr-samples --per-set 30   # ~900 MB download
-docker compose run --rm -v "$PWD/data/asr-samples:/samples:ro" meeting-voice \
+docker compose run --rm -v "$PWD/data/asr-samples:/samples:ro" kakashi \
   node dist-voice/scripts/voice-offline-demo.mjs --samples /samples
 ```
 
@@ -78,6 +79,8 @@ curl -s -X POST http://<hp-4>:8790/meetings/start \
 - `409` if the guild already has a meeting in another channel (a bot has one voice connection per guild).
 - `503` if Discord or the transcription worker is not ready, or two meetings are already recording.
 
+- `403` if the channel is not allowed: another guild, the AFK channel, a stage channel, or the allow/deny lists.
+
 Then, optionally:
 
 ```bash
@@ -94,7 +97,7 @@ The bot leaves by itself 2 minutes after the last person leaves. It then runs th
 | Live transcript and doc | `/data/meetings/<id>/transcript.jsonl`, `design-doc.md` |
 | Checkpoints | `/data/checkpoints/<id>/` |
 
-Copy them out with `docker compose cp meeting-voice:/data/meetings/<id> ./`. The doc is also at `GET /meetings/<id>/doc`.
+Copy them out with `docker compose cp kakashi:/data/meetings/<id> ./`. The doc is also at `GET /meetings/<id>/doc`.
 
 ## 6. First real call: what to check
 
@@ -104,7 +107,7 @@ These parts are untested because they need a real bot token and a call:
 2. Each line has the right person's name. Test with two people talking in turn.
 3. Lines appear within a few seconds of each pause (`live.lagSec` stays low).
 4. Everyone leaves: 2 minutes later the bot leaves and the status goes to `finalizing`, then `done`.
-5. `docker compose restart meeting-voice` during a call: the meeting resumes (`resumes: 1`) and the bot rejoins.
+5. `docker compose restart kakashi` during a call: the meeting resumes (`resumes: 1`) and the bot rejoins.
 
 ## Later: a git sink
 

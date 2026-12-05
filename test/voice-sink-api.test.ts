@@ -57,7 +57,7 @@ describe("start body", () => {
 describe("HTTP API", () => {
   const SECRET = "test-secret-0123456789abcdef";
   const ids = { guildId: "111111111111111111", channelId: "222222222222222222", requestedBy: "333333333333333333" };
-  function setup(opts: { secret?: string; ready?: string | null } = {}) {
+  function setup(opts: { secret?: string; ready?: string | null; refuse?: string } = {}) {
     const root = mkdtempSync(join(tmpdir(), "api-"));
     const sink = new LocalDirSink(join(root, "sink"));
     const sources: ScriptedVoiceSource[] = [];
@@ -75,6 +75,7 @@ describe("HTTP API", () => {
       log: () => {},
       maxConcurrent: 2,
       config: { ...DEFAULT_MEETING_CONFIG, finalPollMs: 5 },
+      checkChannel: async () => opts.refuse ?? null,
     });
     const app = createApi({ manager, secret: opts.secret ?? SECRET, sink, ready: () => opts.ready ?? null, health: async () => ({ ok: true }) });
     const req = (method: string, path: string, body?: unknown, secret: string | null = SECRET) =>
@@ -124,6 +125,14 @@ describe("HTTP API", () => {
     expect(done.outputs.transcript).toMatch(/final\/transcript\.jsonl$/);
     expect(done.outputs.docNote).toBe("test");
     expect((await req("GET", "/meetings")).status).toBe(200);
+  });
+
+  it("answers 403 for a channel the policy refuses (e.g. the AFK channel), without creating a meeting", async () => {
+    const { req, manager } = setup({ refuse: "that is the guild's AFK channel" });
+    const r = await req("POST", "/meetings/start", ids);
+    expect(r.status).toBe(403);
+    expect(((await r.json()) as { error: string }).error).toMatch(/AFK/);
+    expect(manager.meetings.size).toBe(0);
   });
 
   it("refuses to start when Discord or the ASR is not ready", async () => {

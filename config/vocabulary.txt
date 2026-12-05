@@ -10,7 +10,7 @@ prompt: KNOWIDEA team call. आज हम Kurama bot, deploy pipeline और Dis
 
 KNOWIDEA
 Kurama
-kurama-scribe
+Kakashi
 kurama-jobs
 Discord
 meeting-whiteboard

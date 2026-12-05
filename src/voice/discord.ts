@@ -1,5 +1,6 @@
 /**
- * The kurama-scribe bot: joins a voice channel and receives each speaker's audio separately.
+ * Kakashi, the note-taking bot: joins a voice channel and receives each speaker's audio separately.
+ * Kakashi only listens; it cannot send messages (Kurama posts the consent notice and the links).
  *
  * Library: @discordjs/voice 0.19.2, which decrypts DAVE (Discord's end-to-end encryption, now
  * required) per user on receive through @snazzah/davey; see docs/discord-voice-plan.md for the
@@ -15,8 +16,9 @@
  */
 import { createRequire } from "node:module";
 import { EndBehaviorType, entersState, joinVoiceChannel, VoiceConnectionStatus, type VoiceConnection } from "@discordjs/voice";
-import { Client, Events, GatewayIntentBits, type Guild, type GuildMember, type VoiceBasedChannel, type VoiceState } from "discord.js";
+import { ChannelType, Client, Events, GatewayIntentBits, type Guild, type GuildMember, type VoiceBasedChannel, type VoiceState } from "discord.js";
 import { Downsampler48to16 } from "./audio.js";
+import type { ChannelFacts } from "./policy.js";
 import type { VoiceSource, VoiceSourceHandlers } from "./source.js";
 
 const require = createRequire(import.meta.url);
@@ -68,6 +70,20 @@ export class DiscordGateway {
     return this.client.user?.tag ?? null;
   }
 
+  /** What the channel policy needs to know about a channel (src/voice/policy.ts). */
+  async channelFacts(guildId: string, channelId: string): Promise<ChannelFacts> {
+    await this.login();
+    const guild = await this.client.guilds.fetch(guildId).catch(() => null);
+    if (!guild) return { exists: false, voice: false, stage: false, afkChannelId: null };
+    const channel = await guild.channels.fetch(channelId).catch(() => null);
+    return {
+      exists: !!channel,
+      voice: !!channel?.isVoiceBased(),
+      stage: channel?.type === ChannelType.GuildStageVoice,
+      afkChannelId: guild.afkChannelId,
+    };
+  }
+
   source(guildId: string, channelId: string): VoiceSource {
     return new DiscordVoiceSource(this, guildId, channelId);
   }
@@ -100,7 +116,7 @@ class DiscordVoiceSource implements VoiceSource {
     this.guild = await client.guilds.fetch(this.guildId);
     const channel = await this.guild.channels.fetch(this.channelId);
     if (!channel || !channel.isVoiceBased()) throw new Error(`channel ${this.channelId} is not a voice channel in guild ${this.guildId}`);
-    if (channel.isVoiceBased() && channel.type === 13) throw new Error("stage channels are not supported");
+    if (channel.type === ChannelType.GuildStageVoice) throw new Error("stage channels are not supported");
     this.connection = joinVoiceChannel({
       guildId: this.guildId,
       channelId: this.channelId,

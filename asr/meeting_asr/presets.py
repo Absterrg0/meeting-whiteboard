@@ -4,8 +4,10 @@ numbers in docs/asr-benchmark.md are measured with exactly what the service runs
 
 live:  one utterance at a time while the call runs. Greedy decoding, no conditioning on
        earlier text, one temperature fallback. Fast, and an utterance never waits on another.
-final: the second pass after the call. Beam search 5, the full temperature fallback, and each
-       chunk is prompted with the end of the previous chunk from the same speaker.
+final: the second pass after the call. Beam search 5, the full temperature fallback, and a
+       speaker's utterances joined into chunks of up to 24 s, so Whisper sees whole sentences.
+       Prompting each chunk with the previous chunk's text was measured and made things worse:
+       Whisper copies the prompt (docs/asr-benchmark.md).
 """
 from __future__ import annotations
 
@@ -50,7 +52,7 @@ FINAL = Preset(
     beam_size=5,
     best_of=5,
     temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
-    carry_context=True,
+    carry_context=False,
     vad={"threshold": 0.5, "min_silence_duration_ms": 500, "speech_pad_ms": 250, "min_speech_duration_ms": 120},
     # Fast Hindi is ~16 tokens/s: 24 s of it still fits in one decode next to the prompt.
     max_chunk_sec=24.0,

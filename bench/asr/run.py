@@ -70,6 +70,7 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--no-trim", action="store_true", help="pad every window to 30 s (Whisper's default)")
     ap.add_argument("--pad-features", action="store_true", help="pad the log-mel features with zeros (faster-whisper's way) instead of the audio with silence")
+    ap.add_argument("--context", action="store_true", help="final pass: prompt each chunk with the previous chunk's text (measured worse; off in the preset)")
     ap.add_argument("--min-window", type=float, default=0.0, help="shortest encoder window in seconds when trimming")
     ap.add_argument("--label", default="")
     ap.add_argument("--hyps", default=None, help="write per-clip hypotheses here (jsonl)")
@@ -89,6 +90,10 @@ def main():
     clips = [sf.read(os.path.join(d, r["id"] + ".wav"), dtype="float32")[0] for r in refs]
     audio_sec = sum(c.size for c in clips) / 16000
     preset = PRESETS[a.preset]
+    if a.context:
+        import dataclasses
+
+        preset = dataclasses.replace(preset, carry_context=True)
 
     # Warm-up (first call allocates buffers), not timed.
     engine.transcribe_utterance(clips[0][: 16000 * 3], preset)
@@ -129,14 +134,14 @@ def main():
         k = script_of(w)
         scripts[k] = scripts.get(k, 0) + 1
     total = max(1, len(words))
-    # Mixed set: share of the reference's English (Latin-script) terms that come out in Latin script.
-    term_hits = term_total = 0
-    for r, h in zip(ref_n, hyp_n):
-        hw = set(h.split())
-        for w in r.split():
-            if script_of(w) == "latin" and len(w) >= 3:
-                term_total += 1
-                term_hits += w in hw
+    # Mixed set: share of the reference's English (Latin-script) terms that come out in Latin
+    # script, counted over the whole set (the final pass may put a word on the neighbouring clip).
+    from collections import Counter
+
+    hyp_words = Counter(w for h in hyp_n for w in h.split())
+    ref_terms = Counter(w for r in ref_n for w in r.split() if script_of(w) == "latin" and len(w) >= 3)
+    term_total = sum(ref_terms.values())
+    term_hits = sum(min(n, hyp_words[w]) for w, n in ref_terms.items())
     lang_counts = {}
     for l in langs_out:
         lang_counts[str(l)] = lang_counts.get(str(l), 0) + 1
@@ -152,6 +157,7 @@ def main():
         "trim": not a.no_trim,
         "min_window": a.min_window,
         "pad_audio": not a.pad_features,
+        "context": preset.carry_context,
         "threads": a.threads,
         "clips": len(clips),
         "audio_sec": round(audio_sec, 1),

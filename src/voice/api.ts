@@ -57,6 +57,8 @@ export function createApi(opts: { manager: MeetingManager; secret: string; healt
         return c.json({ error: `this guild already has a meeting in channel ${r.meeting.manifest.channelId}`, id: r.meeting.id }, 409);
       case "busy":
         return c.json({ error: r.error }, 503);
+      case "refused":
+        return c.json({ error: r.error }, 403);
       case "failed":
         return c.json({ error: r.error, id: r.meeting.id, status: r.meeting.status }, 502);
     }

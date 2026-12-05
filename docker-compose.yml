@@ -1,12 +1,13 @@
-# Discord meeting notes (kurama-scribe). Configure with .env (see .env.example), then:
+# Kakashi: Discord meeting notes. Configure with .env (see .env.example), then:
 #   docker compose up -d --build
 # Port 8790 only: 8787 on hp-4 belongs to kurama-jobs.
 services:
-  meeting-voice:
+  kakashi:
     build:
       context: .
       dockerfile: docker/voice.Dockerfile
-    image: meeting-whiteboard-voice:local
+    image: meeting-whiteboard-kakashi:local
+    container_name: kakashi
     env_file: .env
     environment:
       DATA_DIR: /data

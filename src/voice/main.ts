@@ -1,7 +1,7 @@
 /**
  * The Discord meeting service: `pnpm voice` (or the Docker image's entry point).
  *
- *   ASR worker (Python child) ── Discord gateway (kurama-scribe) ── API on :8790
+ *   ASR worker (Python child) ── Discord gateway (Kakashi) ── API on :8790
  *
  * Configuration is environment only (.env); see .env.example, section "Discord voice notes".
  */
@@ -15,6 +15,7 @@ import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { DiscordGateway } from "./discord.js";
 import { MeetingManager } from "./manager.js";
 import { DEFAULT_MEETING_CONFIG, type Logger } from "./meeting.js";
+import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
 import { LocalDirSink } from "./sink.js";
 
 const env = process.env;
@@ -72,11 +73,13 @@ async function main() {
     supervisor.start();
   }
 
-  const token = env.SCRIBE_DISCORD_TOKEN ?? "";
+  const token = env.DISCORD_BOT_TOKEN?.trim() ?? "";
   const ignore = new Set((env.IGNORE_USER_IDS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const gateway = token ? new DiscordGateway({ token, ignoreUserIds: ignore, log }) : null;
   if (gateway) gateway.login().catch((e: Error) => log("error", `discord login failed: ${e.message}`));
-  else log("warn", "SCRIBE_DISCORD_TOKEN is not set: /meetings/start answers 503");
+  else log("error", "DISCORD_BOT_TOKEN is not set: Kakashi cannot join calls. /health reports not ready and /meetings/start answers 503 until it is set (in the gitignored .env) and the service restarts");
+  const policy = policyFromEnv(env);
+  if (!policy.guildId) log("warn", "DISCORD_GUILD_ID is not set: any guild Kakashi is in can be recorded");
 
   const agent = agentSetup();
   if (agent.note) log("warn", `doc agent off: ${agent.note}. Transcripts are still recorded.`);
@@ -91,6 +94,11 @@ async function main() {
     },
     agent: agent.make,
     agentNote: agent.note,
+    checkChannel: async (guildId, channelId) => {
+      const why = checkStatic(policy, guildId, channelId);
+      if (why || !gateway) return why;
+      return checkFacts(channelId, await gateway.channelFacts(guildId, channelId));
+    },
     log,
     maxConcurrent: num("MAX_CONCURRENT_MEETINGS", 2),
     config: {
@@ -103,7 +111,7 @@ async function main() {
   });
 
   const ready = (): string | null => {
-    if (!gateway) return "SCRIBE_DISCORD_TOKEN is not set";
+    if (!gateway) return "DISCORD_BOT_TOKEN is not set";
     if (!gateway.ready) return `Discord is not connected${gateway.lastError ? `: ${gateway.lastError}` : " yet"}`;
     if (supervisor && !supervisor.ready) return `the ASR worker is not ready${supervisor.lastError ? `: ${supervisor.lastError}` : " yet (loading the model)"}`;
     return null;
@@ -120,7 +128,7 @@ async function main() {
         ok: ready() === null,
         notReady: ready(),
         asr: a,
-        discord: { ready: gateway?.ready ?? false, user: gateway?.userTag ?? null },
+        discord: { ready: gateway?.ready ?? false, user: gateway?.userTag ?? null, guild: policy.guildId, tokenSet: !!gateway },
         doc: agent.note ? { enabled: false, note: agent.note } : { enabled: true, model: configFromEnv().model },
         meetings: manager.active().map((m) => ({ id: m.id, status: m.status })),
         sink: { kind: sink.kind, location: sink.location },
@@ -131,7 +139,7 @@ async function main() {
 
   const host = env.VOICE_HOST ?? "0.0.0.0";
   const server = serve({ fetch: app.fetch, port, hostname: host });
-  log("info", `meeting service on http://${host}:${port} (data ${dataDir}, sink ${sink.kind}:${sinkDir})`);
+  log("info", `Kakashi meeting service on http://${host}:${port} (data ${dataDir}, sink ${sink.kind}:${sinkDir})`);
 
   // Resume once the dependencies are up (rejoining needs Discord; finalizing needs the ASR).
   void (async () => {

@@ -24,6 +24,8 @@ export interface ManagerDeps {
   maxConcurrent: number;
   now?: () => number;
   rebuildDoc?: MeetingDeps["rebuildDoc"];
+  /** Whether Kakashi may take notes in this channel (src/voice/policy.ts); null = yes. */
+  checkChannel?: (guildId: string, channelId: string) => Promise<string | null>;
 }
 
 export type StartResult =
@@ -31,6 +33,7 @@ export type StartResult =
   | { kind: "existing"; meeting: Meeting }
   | { kind: "conflict"; meeting: Meeting }
   | { kind: "busy"; error: string }
+  | { kind: "refused"; error: string }
   | { kind: "failed"; meeting: Meeting; error: string };
 
 const SNOWFLAKE = /^\d{15,21}$/;
@@ -77,6 +80,8 @@ export class MeetingManager {
   private async doStart(guildId: string, channelId: string, requestedBy: string): Promise<StartResult> {
     const running = this.active().find((m) => m.manifest.guildId === guildId);
     if (running) return running.manifest.channelId === channelId ? { kind: "existing", meeting: running } : { kind: "conflict", meeting: running };
+    const refused = await this.deps.checkChannel?.(guildId, channelId);
+    if (refused) return { kind: "refused", error: refused };
     if (this.active().length >= this.deps.maxConcurrent) return { kind: "busy", error: `already recording ${this.deps.maxConcurrent} meeting(s)` };
     const now = new Date(this.deps.now?.() ?? Date.now());
     const id = `${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(3).toString("hex")}`;

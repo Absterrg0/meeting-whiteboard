@@ -7,7 +7,7 @@ This plan covers the architecture, the modules added or changed, the API contrac
 ## Flow
 
 1. Kurama's watcher, on another always-on machine, sees two or more people in a voice channel for 30 seconds. It posts a consent notice in the text channel and calls `POST /meetings/start {guildId, channelId, requestedBy}`.
-2. The service logs in as `kurama-scribe`, a separate Discord application. It joins the channel muted but not deafened. It receives each speaker's Opus stream separately, keyed by Discord user ID.
+2. The service logs in as Kakashi, a separate Discord application (ID 1578717717664633023) with View Channels and Connect only. It listens and never sends messages; Kurama posts the consent notice and the links. It joins the channel muted but not deafened. Allowed channels: every voice channel of the KNOWIDEA guild (1454227059818762292) except its AFK channel, read at runtime from `guild.afkChannelId`, with optional allow and deny lists. It receives each speaker's Opus stream separately, keyed by Discord user ID.
 3. Each stream is decoded, resampled to 16 kHz mono and cut into utterances at pauses. Each utterance goes to the local ASR worker. The text comes back as a line `{speaker: display name, userId, t, text}`. The line goes into the existing `MeetingSession`, so the scribe, editor and reducer build the doc live.
 4. Every 2 minutes the service writes a checkpoint to a sink: the transcript, the event log, the state, the rendered doc, and the audio captured since the last checkpoint.
 5. The meeting ends when the channel has had no humans for 2 minutes, or on `POST /meetings/:id/stop`. The bot leaves. The ASR worker re-transcribes every speaker's full audio with the final-pass settings. The service rebuilds the doc from that transcript with a headless run of the same agent, and writes the outputs.
@@ -22,7 +22,7 @@ This plan covers the architecture, the modules added or changed, the API contrac
  X-Meeting-Secret         │   API (Hono) ── MeetingManager ── Meeting (one per call)         │
                           │                                   │                              │
  Discord voice (DAVE) ───▶│   DiscordVoiceSource ── per-user Opus ── decode ── 48k→16k ──┐   │
- kurama-scribe bot        │   (@discordjs/voice 0.19.2)                                  │   │
+ Kakashi bot              │   (@discordjs/voice 0.19.2)                                  │   │
                           │   Segmenter (per speaker): utterances at 0.8 s pauses ◀───────┘   │
                           │     │ audio appended to audio/<userId>/<seq>.pcm                  │
                           │     ▼                                                             │
@@ -68,7 +68,7 @@ New code is under `src/voice/` (Node) and `asr/` (Python). The existing session,
 
 | Module | What it does |
 |---|---|
-| `asr/meeting_asr/engine.py` | One faster-whisper model. Silero VAD before Whisper. Each window is encoded once and that encoding is used for language detection and decoding. Short utterances are encoded at their own length instead of a padded 30 s window. Language detection is restricted to en and hi. |
+| `asr/meeting_asr/engine.py` | One faster-whisper model. Silero VAD before Whisper. Each window is encoded once, for both language detection and decoding. Short utterances are encoded at their own length instead of a padded 30 s window. Language detection limited to en and hi. Continues past the token limit, cuts repetition loops. |
 | `asr/meeting_asr/presets.py` | The live and final settings, shared with the benchmark. |
 | `asr/meeting_asr/vocab.py` | Reads `config/vocabulary.txt`: an initial prompt and a list of terms passed as hotwords. |
 | `asr/meeting_asr/jobs.py` | One worker thread, one priority queue. Live utterances go first. The final pass is split into chunks, so live work for another meeting can run in between. |
@@ -82,6 +82,7 @@ New code is under `src/voice/` (Node) and `asr/` (Python). The existing session,
 | `src/voice/meeting.ts` | One call: source, segmenters, audio store, live ASR, the `MeetingSession`, checkpoints, the empty-channel timer, stop, finalize, resume. |
 | `src/voice/manager.ts` | All meetings: start (one per guild), stop, status, resume on boot. |
 | `src/voice/api.ts` | The HTTP API and the secret check. |
+| `src/voice/policy.ts` | Which channels Kakashi may join: the configured guild, not its AFK channel, not stage channels, optional allow and deny lists. Only Guilds and GuildVoiceStates intents. |
 | `src/voice/main.ts` | Entry point: config from env, worker, Discord login, API on 8790. |
 | `src/session.ts` (changed) | `restoreLive()` loads a checkpoint (events, transcript, processed count) and restarts the live clock at the right meeting time. |
 | `docker/`, `docker-compose.yml` | One image with Node 22 and Python 3.12. Volumes for `/data` and `/models`. |
@@ -125,7 +126,7 @@ All routes except `/health` need `X-Meeting-Secret: <MEETING_SECRET>`. The check
 | Route | Body | Answer |
 |---|---|---|
 | `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user}}` |
-| `POST /meetings/start` | `{guildId, channelId, requestedBy}` (Discord snowflakes as strings) | `201 {id, status}` for a new meeting. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `400` on a bad body. `503` if Discord or the ASR worker is not ready. |
+| `POST /meetings/start` | `{guildId, channelId, requestedBy}` (Discord snowflakes as strings) | `201 {id, status}` for a new meeting. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready. |
 | `POST /meetings/:id/stop` | none | `202 {id, status: "finalizing"}`. Idempotent. `404` if unknown. |
 | `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, live: {...}}, error}`. Paths are absolute paths on the server. |
 | `GET /meetings` | | recent meetings, same shape without the large fields |
@@ -134,23 +135,25 @@ Status values: `joining`, `recording`, `finalizing`, `done`, `failed`.
 
 ## Transcription settings
 
-Defaults, all configurable in `.env`:
+Defaults, all configurable in `.env`. Each choice below was measured; see [asr-benchmark.md](asr-benchmark.md).
 
-- Model `large-v3-turbo` through faster-whisper, `compute_type=int8`, `cpu_threads=6`, one instance.
-- Live: greedy decoding, one temperature fallback, encoder window cut to the utterance length plus 3 s.
-- Final: beam 5, the full temperature fallback, each speaker's speech joined into chunks of up to 28 s, each chunk prompted with the previous chunk's text.
-- Silero VAD before Whisper in both modes. Utterances with less than 0.3 s of speech are dropped.
-- Language detection restricted to English and Hindi (`ASR_LANGUAGES=en,hi`).
-- `config/vocabulary.txt`: an initial prompt written in the calls' code-mixed style, and terms passed as hotwords.
-
-The benchmark decides whether turbo can do the live pass in real time on 6 threads. See [asr-benchmark.md](asr-benchmark.md) for the numbers and the recommendation.
+- Model `large-v3-turbo` through faster-whisper, `compute_type=int8`, `cpu_threads=6`, one instance shared by every meeting through one queue (live utterances first).
+- Silero VAD before Whisper in both passes. Utterances with less than 0.3 s of speech are dropped without calling Whisper.
+- Each window is encoded once. That encoding gives both the language and the text.
+- The encoder sees the utterance plus 3 s of real silence, not a padded 30 s window. That halves the cost of a short utterance and lowered the error rate.
+- Language detection limited to English and Hindi (`ASR_LANGUAGES=en,hi`).
+- `config/vocabulary.txt`: an initial prompt in the calls' code-mixed style, and team terms passed as hotwords.
+- Live: greedy decoding, one temperature fallback.
+- Final: beam 5, the full temperature fallback. A speaker's utterances are joined into chunks of up to 24 s. No carried context: prompting a chunk with the previous chunk's text made Whisper copy it.
+- When a decode stops at the token limit (fast Hindi needs about 16 tokens a second), it continues from the last complete segment.
+- Repetition loops are cut to one copy. The compression-ratio threshold is 3.0 instead of 2.4, because normal Devanagari text already scores 2.0 to 2.3.
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
 | DAVE receive in 0.19.2 is not officially supported by Discord, and has a known recovery bug. | Resubscribe on each speaking start. Count drops and show them in the status. Fallback: pin a `1.0.0-dev` build. Needs a real call to verify. |
-| Turbo on 6 CPU threads is slower than real time for live use (each 30 s encoder window costs about 12 s on this CPU). | Encode each utterance at its own length. Live first in the queue. The final pass fixes anything the live pass missed or delayed. The benchmark has the alternatives. |
+| Turbo's encoder costs about 12 s per padded 30 s window on this CPU, which would be slower than real time. | Measured fix: encode each utterance at its own length (live RTF 0.27 to 0.32). Live work goes first in the queue. The final pass covers anything the live pass missed. |
 | Hindi is detected as Urdu and written in Perso-Arabic script. | Detection limited to en and hi. |
 | Code-mixed speech: English terms come out transliterated into Devanagari, or Hindi comes out translated. | The vocabulary prompt in the code-mixed style. Measured in the benchmark. |
 | The LLM is not available on this machine (no API key). | Without a key the service still records, transcribes, checkpoints and writes the final transcript. The doc fields in the status say why they are missing. |
