@@ -30,7 +30,7 @@ def test_vocabulary_context_is_capped_at_a_word_boundary():
     v = parse_vocabulary("prompt: base\n")
     p = v.initial_prompt("word " * 500)
     assert p.startswith("base ")
-    assert len(p) <= MAX_PROMPT_CHARS
+    assert len(p) <= MAX_PROMPT_CHARS and len(p) <= len("base ") + 150
     assert "  " not in p and not p.endswith(" ")
 
 

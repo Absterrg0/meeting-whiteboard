@@ -291,7 +291,7 @@ class Engine:
         dur = audio.size / SAMPLE_RATE
         # Real speech needs at most ~16 tokens/s (Hindi; English ~5) plus timestamps. A higher
         # cap only buys a longer runaway repetition.
-        want = min(220, int(20 + 20 * dur))
+        want = int(20 + 20 * dur)
         previous = tokenizer.encode(" " + prompt.strip()) if prompt else []
         while True:
             prompt_tokens = self.model.get_prompt(tokenizer, previous, without_timestamps=False, hotwords=self.vocab.hotwords)

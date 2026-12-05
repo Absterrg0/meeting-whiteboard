@@ -23,6 +23,7 @@ from typing import List, Optional
 # characters (Devanagari costs several tokens per character in Whisper's tokenizer).
 MAX_PROMPT_CHARS = 400
 MAX_HOTWORDS_CHARS = 300
+MAX_CONTEXT_CHARS = 150
 
 
 @dataclass
@@ -47,7 +48,9 @@ class Vocabulary:
         """The prompt for one chunk: the configured prompt plus the tail of earlier text."""
         base = self.prompt or (f"Terms: {self.hotwords}." if self.terms else "")
         if context:
-            room = MAX_PROMPT_CHARS - len(base) - 1
+            # Only the end of the previous text: a long prompt slows beam search down and takes
+            # tokens the answer needs (Whisper's context is 448 tokens in all).
+            room = min(MAX_CONTEXT_CHARS, MAX_PROMPT_CHARS - len(base) - 1)
             tail = context[-room:] if room > 0 else ""
             # Start the carried context at a word boundary.
             if tail and len(context) > room and " " in tail:

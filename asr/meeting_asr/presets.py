@@ -29,7 +29,11 @@ class Preset:
     max_chunk_sec: float = 28.0
     no_speech_threshold: Optional[float] = 0.6
     log_prob_threshold: Optional[float] = -1.0
-    compression_ratio_threshold: Optional[float] = 2.4
+    # Whisper's repetition check is gzip's compression ratio of the text. Its default, 2.4, is
+    # tuned for Latin script: Devanagari UTF-8 compresses better, normal Hindi output measures
+    # 2.0-2.3, and the false alarms send whole chunks through slow sampling fallbacks. Real
+    # loops score far higher, and collapse_repeats() catches what remains.
+    compression_ratio_threshold: Optional[float] = 3.0
 
 
 LIVE = Preset(
@@ -48,6 +52,8 @@ FINAL = Preset(
     temperature=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0),
     carry_context=True,
     vad={"threshold": 0.5, "min_silence_duration_ms": 500, "speech_pad_ms": 250, "min_speech_duration_ms": 120},
+    # Fast Hindi is ~16 tokens/s: 24 s of it still fits in one decode next to the prompt.
+    max_chunk_sec=24.0,
 )
 
 PRESETS = {"live": LIVE, "final": FINAL}

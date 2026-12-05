@@ -1,0 +1,111 @@
+# Discord voice notes: setup
+
+How to run the meeting service on hp-4 (or any Linux box with Docker) and connect Kurama's watcher to it. The design is in [discord-voice-plan.md](discord-voice-plan.md).
+
+## 1. Create the kurama-scribe bot
+
+This is a separate Discord application from Kurama, so its voice connection and permissions are its own.
+
+1. https://discord.com/developers/applications → **New Application** → name it `kurama-scribe`.
+2. **Bot** → **Reset Token** → copy the token. This is `SCRIBE_DISCORD_TOKEN`.
+3. No privileged intents are needed. The bot uses only Guilds and Guild Voice States. Leave Server Members and Message Content off.
+4. Invite it to the KNOWIDEA server with View Channels and Connect (permissions `1049600`):
+
+   ```
+   https://discord.com/oauth2/authorize?client_id=<APPLICATION_ID>&scope=bot&permissions=1049600
+   ```
+
+   It joins muted and never speaks. It must be able to see and connect to every voice channel it should take notes in.
+
+## 2. Configure
+
+```bash
+cd meeting-whiteboard
+cp .env.example .env
+```
+
+Edit `.env`:
+
+```bash
+MEETING_SECRET=<openssl rand -hex 32>        # the watcher sends this in X-Meeting-Secret
+SCRIBE_DISCORD_TOKEN=<token from step 1>
+VOICE_BIND_ADDR=<hp-4's private address>     # e.g. its Tailscale IP; 127.0.0.1 if the watcher is on hp-4
+# For the doc (optional): a real key, or delete the placeholder line. Without a key the service
+# still records, transcribes and writes the transcript; the doc fields say why they are empty.
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Everything else has defaults (`.env.example`, section "Discord voice notes"). The team vocabulary is `config/vocabulary.txt`. Edit it, then restart.
+
+## 3. Start
+
+```bash
+docker compose up -d --build        # ~5 minutes the first time
+docker compose logs -f meeting-voice
+```
+
+The first start downloads large-v3-turbo (about 1.6 GB) from Hugging Face into the `voice-models` volume. It is free and needs no account. Later starts load it from the volume in about 10 seconds. The service is ready when the log says `ASR worker ready` and `discord: logged in as kurama-scribe#...`:
+
+```bash
+curl -s http://<VOICE_BIND_ADDR>:8790/health | jq
+```
+
+The container is limited to `mem_limit: 5g` and `cpus: 6`. Port 8790 only; 8787 is kurama-jobs.
+
+## 4. Check transcription without Discord
+
+This plays recorded English, Hindi and code-mixed speakers through the whole pipeline inside the container, and prints the live and final transcripts, the lag and the memory peak of the container:
+
+```bash
+python3 -m venv /tmp/bench && /tmp/bench/bin/pip install soundfile numpy pyarrow
+/tmp/bench/bin/python -I bench/asr/prepare.py --raw /tmp/asr-raw --out ./data/asr-samples --per-set 30   # ~900 MB download
+docker compose run --rm -v "$PWD/data/asr-samples:/samples:ro" meeting-voice \
+  node dist-voice/scripts/voice-offline-demo.mjs --samples /samples
+```
+
+## 5. Connect Kurama's watcher
+
+The watcher runs on the other machine. When two or more people have been in a voice channel for 30 seconds, it posts the consent notice and calls:
+
+```bash
+curl -s -X POST http://<hp-4>:8790/meetings/start \
+  -H "X-Meeting-Secret: $MEETING_SECRET" -H "Content-Type: application/json" \
+  -d '{"guildId":"<guild id>","channelId":"<voice channel id>","requestedBy":"<user id>"}'
+```
+
+- `201` with the meeting (`id`, `status: "recording"`) once the bot has joined. Joining can take up to 30 s, so use a client timeout of 45 s or more.
+- `200` with the same meeting if it is already recording in that channel. Retrying is safe.
+- `409` if the guild already has a meeting in another channel (a bot has one voice connection per guild).
+- `503` if Discord or the transcription worker is not ready, or two meetings are already recording.
+
+Then, optionally:
+
+```bash
+curl -s http://<hp-4>:8790/meetings/<id> -H "X-Meeting-Secret: $MEETING_SECRET"            # status, lag, outputs
+curl -s -X POST http://<hp-4>:8790/meetings/<id>/stop -H "X-Meeting-Secret: $MEETING_SECRET"  # end it now
+```
+
+The bot leaves by itself 2 minutes after the last person leaves. It then runs the final pass. The status goes `recording` → `finalizing` → `done`. `GET /meetings/:id` then lists the output paths:
+
+| Output | Path in the container |
+|---|---|
+| Final transcript (JSONL and Markdown) | `/data/meetings/<id>/final/transcript.jsonl`, `transcript.md` |
+| Final doc, state, events, diagram | `/data/meetings/<id>/final/design-doc.md`, `state.json`, `events.jsonl`, `diagram.mmd` |
+| Live transcript and doc | `/data/meetings/<id>/transcript.jsonl`, `design-doc.md` |
+| Checkpoints | `/data/checkpoints/<id>/` |
+
+Copy them out with `docker compose cp meeting-voice:/data/meetings/<id> ./`. The doc is also at `GET /meetings/<id>/doc`.
+
+## 6. First real call: what to check
+
+These parts are untested because they need a real bot token and a call:
+
+1. The bot joins a channel and `GET /meetings/:id` shows `source.packets` growing while people talk. If `source.decodeErrors` or `source.resubscribes` keep growing, DAVE decryption is failing. Note it, and try the `@discordjs/voice` `1.0.0-dev` build (see the plan's risks).
+2. Each line has the right person's name. Test with two people talking in turn.
+3. Lines appear within a few seconds of each pause (`live.lagSec` stays low).
+4. Everyone leaves: 2 minutes later the bot leaves and the status goes to `finalizing`, then `done`.
+5. `docker compose restart meeting-voice` during a call: the meeting resumes (`resumes: 1`) and the bot rejoins.
+
+## Later: a git sink
+
+Checkpoints go to a local directory now (`SINK_DIR`). `src/voice/sink.ts` describes the interface a git sink needs: write the files into a clone of a KNOWIDEA-Tech `meetings` repo, commit once per checkpoint, push in the background with retries. Consider `SINK_AUDIO=0` there, or compress the audio first. Nothing pushes anywhere today.

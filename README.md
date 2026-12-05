@@ -53,6 +53,20 @@ The same flags work on the CLI and the eval: `--model`, `--effort`, `--editor-mo
 
 Live sources (microphone, meeting tab, Recall.ai or Attendee bot) are described in [docs/live-sources.md](docs/live-sources.md).
 
+## Discord voice calls (local transcription)
+
+A separate service takes notes on Discord voice calls. Kurama's watcher calls `POST /meetings/start` on port 8790. A dedicated bot (`kurama-scribe`) joins the channel and receives each speaker's audio separately, under Discord's DAVE encryption. A local faster-whisper worker (large-v3-turbo, int8, 6 threads, Silero VAD) transcribes it, so each line carries the speaker's Discord name. The lines feed the same session, scribe, editor and reducer as every other source. The service checkpoints every 2 minutes and resumes after a restart. When the call ends, it re-transcribes everything with more accurate settings and rebuilds the doc. It runs in Docker Compose within 5 GB and 6 CPUs.
+
+- Plan, API and risks: [docs/discord-voice-plan.md](docs/discord-voice-plan.md)
+- Speed, memory and accuracy on English, Hindi and code-mixed speech: [docs/asr-benchmark.md](docs/asr-benchmark.md)
+- Setup: [docs/discord-voice-setup.md](docs/discord-voice-setup.md)
+
+```bash
+pnpm voice              # the service on :8790 (needs .env: MEETING_SECRET, SCRIBE_DISCORD_TOKEN, a Python with faster-whisper)
+pnpm voice:demo --samples <dir>   # the whole pipeline without Discord: real transcription of recorded speakers
+docker compose up -d --build      # the same, packaged
+```
+
 ## How it works
 
 ```
@@ -205,6 +219,8 @@ src/agent/      scribe, editor, prompts, provider layer (Vercel AI SDK: Anthropi
 src/session.ts  scheduling, meeting clock, replay, simulated-live headless runs, human edits, outputs
 src/ingest/     transcript format detection and parsing
 src/live/       browser audio relay to OpenAI realtime transcription, meeting bots (Recall.ai / Attendee), tunnel
+src/voice/      Discord voice notes: kurama-scribe bot, segmenter, live ASR client, checkpoints and sink, API on :8790
+asr/            local transcription worker (Python, faster-whisper + Silero VAD)     bench/asr/  its benchmark
 src/server.ts   HTTP API; SSE stream (full snapshot on connect, then small deltas: src/wire.ts)
 src/cli.ts      headless replay        src/eval.ts   multi-run eval with stability metrics
 web/            React UI               transcripts/, expected/   meetings and expected outcomes
