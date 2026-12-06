@@ -8,8 +8,8 @@ in a transcript, and in the notes written from it.
 
 Transcript facts. Each fact lists the script lines that state it ("at": a snippet of each line)
 and the words that carry it ("evidence": groups; every group needs one of its alternatives). A
-fact is kept when, for at least one of its lines, the transcript text of the same speaker around
-that line's time (1.5 s either side) has every group. Words match in either script through the
+fact is kept when, for at least one of its lines, the transcript words aligned to that line (see
+Aligner) have every group. Words match in either script through the
 consonant skeleton in score.py, so "Wednesday", "वेडनेसडे" and "wednesday's" all count.
 
 Key terms. Every occurrence of a term in the script is checked the same way, against the
@@ -39,7 +39,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import score  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-PAD = 1.5
 
 
 def load_jsonl(p) -> List[dict]:
@@ -67,9 +66,40 @@ def hyp_lines(path) -> List[dict]:
     return out
 
 
-def window_keys(hyp: List[dict], ref: dict) -> List[str]:
-    text = " ".join(h["text"] for h in hyp if h["speaker"] == ref["speaker"] and h["start"] <= ref["end"] + PAD and h["end"] >= ref["start"] - PAD)
-    return score.key(text).split()
+class Aligner:
+    """
+    Where each script line's words ended up in the transcript, per speaker, by word alignment
+    and not by time. The final pass can glue a speaker's utterances from minutes apart into one
+    line with the first one's time, so a time window would miss text that is there. Each
+    speaker's script words and transcript words (both as consonant keys, in time order) are
+    aligned with difflib; a script line's span is the transcript words aligned to its words,
+    plus three words on each side.
+    """
+
+    def __init__(self, ref: List[dict], hyp: List[dict]):
+        import difflib
+
+        self.ref = ref
+        self.spans: Dict[int, List[str]] = {}
+        for spk in {r["speaker"] for r in ref}:
+            rk: List[str] = []
+            owner: List[int] = []
+            for i, r in enumerate(ref):
+                if r["speaker"] == spk:
+                    ks = score.key(r["text"]).split()
+                    rk += ks
+                    owner += [i] * len(ks)
+            hk = score.key(" ".join(h["text"] for h in sorted(hyp, key=lambda h: h["start"]) if h["speaker"] == spk)).split()
+            pos = [0] * len(rk)
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, rk, hk, autojunk=False).get_opcodes():
+                for k in range(i1, i2):
+                    pos[k] = j1 + (k - i1) * (j2 - j1) // max(1, i2 - i1)
+            for i in sorted(set(owner)):
+                ps = [pos[k] for k in range(len(rk)) if owner[k] == i]
+                self.spans[i] = hk[max(0, min(ps) - 3) : max(ps) + 4]
+
+    def keys(self, i: int) -> List[str]:
+        return self.spans.get(i, [])
 
 
 def has(keys: List[str], alts: List[str]) -> bool:
@@ -77,19 +107,20 @@ def has(keys: List[str], alts: List[str]) -> bool:
 
 
 def grade_transcript(key: dict, ref: List[dict], hyp: List[dict]) -> dict:
+    al = Aligner(ref, hyp)
     facts = []
     for f in key["facts"]:
         kept = False
         for snip in f["at"]:
             for i in find(ref, snip):
-                keys = window_keys(hyp, ref[i])
+                keys = al.keys(i)
                 if all(has(keys, g) for g in f["evidence"]):
                     kept = True
         facts.append({"id": f["id"], "kind": f["kind"], "kept": kept})
     terms = {}
     for t in key["terms"]:
         occ = [i for i, r in enumerate(ref) if t.lower() in r["text"].lower()]
-        terms[t] = {"said": len(occ), "kept": sum(1 for i in occ if score.contains(window_keys(hyp, ref[i]), t))}
+        terms[t] = {"said": len(occ), "kept": sum(1 for i in occ if score.contains(al.keys(i), t))}
     said = sum(v["said"] for v in terms.values())
     kept = sum(v["kept"] for v in terms.values())
     by_kind: Dict[str, List[int]] = {}
