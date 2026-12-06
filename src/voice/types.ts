@@ -1,6 +1,9 @@
 /** Shared types for the Discord meeting service (src/voice). */
 import type { Usage } from "../agent/llm.js";
 
+/** Whether a meeting gets the live doc (scribe, editor, whiteboard) or only the notes after the call. */
+export type DocMode = "live" | "off";
+
 export type MeetingStatus = "joining" | "recording" | "finalizing" | "done" | "failed";
 
 export interface SpeakerInfo {
@@ -78,6 +81,8 @@ export interface MeetingManifest {
   /** The voice channel's name when the meeting started (absent in older manifests). */
   channelName?: string | null;
   requestedBy: string;
+  /** Live doc or notes only. Absent in manifests from before the choice existed, which had the live doc. */
+  doc?: DocMode;
   title: string;
   status: MeetingStatus;
   startedAt: string;

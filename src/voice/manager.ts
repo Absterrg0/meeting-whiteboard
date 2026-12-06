@@ -11,7 +11,7 @@ import { Meeting, newManifest, type Logger, type MeetingConfig, type MeetingDeps
 import { emptyPublishState, publicFiles, type MeetingPublishing } from "./publish.js";
 import { MANIFEST, type MeetingSink } from "./sink.js";
 import type { UserChannel } from "./policy.js";
-import type { MeetingManifest } from "./types.js";
+import type { DocMode, MeetingManifest } from "./types.js";
 import type { VoiceSourceFactory } from "./source.js";
 
 export interface ManagerDeps {
@@ -21,6 +21,8 @@ export interface ManagerDeps {
   sources: VoiceSourceFactory;
   agent: () => AgentRuntime | null;
   agentNote: string | null;
+  /** What a meeting gets when its start does not say: the live doc, or only the notes after the call. Default "off". */
+  defaultDoc?: DocMode;
   config: MeetingConfig;
   log: Logger;
   /** At most this many meetings recording at once (they share one ASR worker). */
@@ -60,11 +62,13 @@ export interface MeetingSummary {
   channelName: string | null;
 }
 
-export type StartRequest = { guildId: string; requestedBy: string } & ({ channelId: string; userId?: undefined } | { userId: string; channelId?: undefined });
+export type StartRequest = { guildId: string; requestedBy: string; doc?: DocMode } & ({ channelId: string; userId?: undefined } | { userId: string; channelId?: undefined });
 
 /**
  * Two forms: {guildId, channelId, requestedBy} or {userId, requestedBy, guildId?}. In the user form
  * guildId defaults to defaultGuildId (DISCORD_GUILD_ID). requestedBy is a user ID or display name.
+ * Both take an optional doc: "live" (the whiteboard during the call) or "off" (notes after the
+ * call only); without it the service's default applies (VOICE_DOC).
  */
 export function validStart(body: unknown, defaultGuildId: string | null = null): StartRequest | string {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "expected a JSON object";
@@ -74,16 +78,18 @@ export function validStart(body: unknown, defaultGuildId: string | null = null):
   if (b.channelId === undefined && b.userId === undefined) return "give channelId (a voice channel) or userId (start in that user's voice channel)";
   if (typeof b.requestedBy !== "string" || !b.requestedBy.trim() || b.requestedBy.length > 100) return "requestedBy must be a non-empty string (a user ID or display name, at most 100 characters)";
   const requestedBy = b.requestedBy.trim();
+  if (b.doc !== undefined && b.doc !== "live" && b.doc !== "off") return 'doc must be "live" or "off"';
+  const doc = b.doc === undefined ? {} : { doc: b.doc as DocMode };
   if (b.userId !== undefined) {
     const userId = id("userId");
     if (!userId) return "userId must be a Discord ID (a string of digits)";
     if (b.guildId !== undefined && !id("guildId")) return "guildId must be a Discord ID (a string of digits)";
     const guildId = id("guildId") ?? defaultGuildId;
     if (!guildId) return "guildId is required (DISCORD_GUILD_ID is not set)";
-    return { guildId, userId, requestedBy };
+    return { guildId, userId, requestedBy, ...doc };
   }
   for (const k of ["guildId", "channelId"]) if (!id(k)) return `${k} must be a Discord ID (a string of digits)`;
-  return { guildId: b.guildId as string, channelId: b.channelId as string, requestedBy };
+  return { guildId: b.guildId as string, channelId: b.channelId as string, requestedBy, ...doc };
 }
 
 export class MeetingManager {
@@ -137,17 +143,18 @@ export class MeetingManager {
     return [...this.meetings.values()].some((m) => m.status === "joining" || m.status === "recording" || m.status === "finalizing");
   }
 
-  start(guildId: string, channelId: string, requestedBy: string, channelName?: string | null): Promise<StartResult> {
+  /** `doc`: the live doc for this meeting or not; absent = the service's default. A meeting that is already running keeps its own. */
+  start(guildId: string, channelId: string, requestedBy: string, channelName?: string | null, doc?: DocMode): Promise<StartResult> {
     // Two start calls for the same guild at once (the watcher retrying) get the same answer.
     const pending = this.starting.get(guildId);
     if (pending) return pending.then((r) => (r.kind === "created" && r.meeting.manifest.channelId === channelId ? { kind: "existing", meeting: r.meeting } : r));
-    const p = this.doStart(guildId, channelId, requestedBy, channelName).finally(() => this.starting.delete(guildId));
+    const p = this.doStart(guildId, channelId, requestedBy, channelName, doc).finally(() => this.starting.delete(guildId));
     this.starting.set(guildId, p);
     return p;
   }
 
   /** Start in the voice channel the user is in now. */
-  async startForUser(guildId: string, userId: string, requestedBy: string): Promise<StartResult> {
+  async startForUser(guildId: string, userId: string, requestedBy: string, doc?: DocMode): Promise<StartResult> {
     if (!this.deps.findUserChannel) return { kind: "busy", error: "voice states are not available (no Discord gateway)" };
     let found: UserChannel | null;
     try {
@@ -156,10 +163,10 @@ export class MeetingManager {
       return { kind: "busy", error: (e as Error).message };
     }
     if (!found) return { kind: "not-in-voice", error: `user ${userId} is not in a voice channel in guild ${guildId}` };
-    return this.start(guildId, found.channelId, requestedBy, found.channelName);
+    return this.start(guildId, found.channelId, requestedBy, found.channelName, doc);
   }
 
-  private async doStart(guildId: string, channelId: string, requestedBy: string, channelName?: string | null): Promise<StartResult> {
+  private async doStart(guildId: string, channelId: string, requestedBy: string, channelName?: string | null, doc?: DocMode): Promise<StartResult> {
     const running = this.active().find((m) => m.manifest.guildId === guildId);
     if (running) return running.manifest.channelId === channelId ? { kind: "existing", meeting: running } : { kind: "conflict", meeting: running };
     const refused = await this.deps.checkChannel?.(guildId, channelId);
@@ -167,7 +174,7 @@ export class MeetingManager {
     if (this.active().length >= this.deps.maxConcurrent) return { kind: "busy", error: `already recording ${this.deps.maxConcurrent} meeting(s)` };
     const now = new Date(this.deps.now?.() ?? Date.now());
     const id = `${now.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}-${randomBytes(3).toString("hex")}`;
-    const manifest = newManifest(id, guildId, channelId, requestedBy, now, join(this.deps.meetingsDir, id));
+    const manifest = newManifest(id, guildId, channelId, requestedBy, now, join(this.deps.meetingsDir, id), doc ?? this.deps.defaultDoc ?? "off");
     manifest.channelName = channelName ?? this.deps.channelName?.(guildId, channelId) ?? null;
     const meeting = new Meeting(this.meetingDeps(guildId, channelId), manifest);
     this.meetings.set(id, meeting);

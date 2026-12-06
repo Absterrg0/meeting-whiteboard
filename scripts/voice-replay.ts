@@ -2,12 +2,14 @@
  * Replays a recorded meeting's per-speaker audio through the whole pipeline: fake source, real ASR
  * worker, real doc agent, final pass from the live record, real summary. Nothing is published.
  *
- *   node dist-voice/scripts/voice-replay.mjs --meeting /path/to/<meeting dir> [--speed 1]
+ *   node dist-voice/scripts/voice-replay.mjs --meeting /path/to/<meeting dir> [--speed 1] [--doc off|live]
  *
  * The meeting dir is a working directory or a checkpoint: meeting.json (speakers) and
  * audio/<userId>/<n>.pcm with its .jsonl index. Each utterance plays at its recorded time, as
  * 20 ms frames (--speed 2 plays twice as fast). Prints which team names the final doc has, the
  * diagram, the summary, the cost per role, and what changed between the live and the final doc.
+ * --doc off (the default, as in the service) replays without the live doc: transcript, summary and
+ * cost only. --doc live runs the scribe and the editor too.
  * Needs a model key (ANTHROPIC_API_KEY); EDITOR_MODEL, SUMMARY_MODEL and VOCAB apply as in the service.
  */
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
@@ -31,6 +33,7 @@ const opt = (name: string, d: string) => {
 };
 const src = resolve(opt("meeting", ""));
 const speed = Number(opt("speed", "1"));
+const docMode = opt("doc", "off") === "live" ? "live" : "off";
 const NAMES = ["OpenClaw", "Kurama", "Kakashi", "T3 Code", "Claude Code", "Codex", "Maritime", "Discord", "GitHub"];
 
 interface Segment {
@@ -108,6 +111,7 @@ async function main() {
     sources: () => source,
     agent: () => new MeetingAgent(configFromEnv({ vocabulary })),
     agentNote: null,
+    defaultDoc: docMode,
     summarize: (input) => summarizer.run(input),
     rebuildDoc: async (utterances, dir, title, agent, live) => {
       handedOver = live ? clone(liveMeeting!.session.state) : null;
@@ -143,47 +147,50 @@ async function main() {
   await m.whenFinished();
   await sup.stop();
 
-  const final = JSON.parse(readFileSync(m.manifest.outputs.state!, "utf8")) as DocState;
-  const doc = readFileSync(m.manifest.outputs.doc!, "utf8");
-  const live = handedOver as DocState | null;
-
   console.log("\n=== result ===");
   console.log(`status ${m.status}${m.manifest.outputs.docNote ? ` (${m.manifest.outputs.docNote})` : ""}; live lines ${m.lines.length}, final lines ${m.manifest.final?.lines}`);
   console.log(`live view: ${liveVersions.length} polls during the call, versions increasing: ${liveVersions.every((v, i) => i === 0 || v >= liveVersions[i - 1]!)}; at the end of the audio ${liveView ? `${liveView.status}, ${Object.keys((liveView.state as DocState).items).length} items, ${liveView.transcript.length} lines` : "none"}; after done: ${m.live() === null ? "404" : "still live"}`);
-  console.log(`\nnames in the final doc: ${NAMES.map((n) => `${n} ${doc.includes(n) ? "yes" : "NO"}`).join(", ")}`);
-  const d = diagram(final);
-  console.log(`\ndiagram components (${d.components.length}):\n  ${d.components.join("\n  ")}`);
-  console.log(`diagram edges (${d.edges.length}):\n  ${d.edges.join("\n  ")}`);
-  console.log(`\noverview: ${final.meeting.overview}`);
+  if (m.manifest.outputs.state && m.manifest.outputs.doc) {
+    const final = JSON.parse(readFileSync(m.manifest.outputs.state!, "utf8")) as DocState;
+    const doc = readFileSync(m.manifest.outputs.doc!, "utf8");
+    const live = handedOver as DocState | null;
 
-  if (live) {
-    const lost = Object.keys(live.items).filter((id) => !final.items[id]);
-    const changed = Object.keys(live.items)
-      .filter((id) => final.items[id])
-      .flatMap((id) => {
-        const a = live.items[id]!;
-        const b = final.items[id]!;
-        const out: string[] = [];
-        if (a.title !== b.title) out.push(`${id}: title "${a.title}" -> "${b.title}"`);
-        if (a.status !== b.status) out.push(`${id}: status ${a.status} -> ${b.status}`);
-        if (a.detail !== b.detail) out.push(`${id}: detail changed`);
-        return out;
-      });
-    const added = Object.keys(final.items).filter((id) => !live.items[id]);
-    const liveDiagram = diagram(live);
-    const lostComponents = Object.keys(live.components).filter((id) => !final.components[id]);
-    console.log(`\nlive -> final: live items ${Object.keys(live.items).length}, final items ${Object.keys(final.items).length}; lost ${lost.length ? lost.join(", ") : "none"}; added ${added.length ? added.map((id) => `${id} "${final.items[id]!.title}"`).join(", ") : "none"}`);
-    console.log(`  corrections:\n    ${changed.length ? changed.join("\n    ") : "none"}`);
-    console.log(`  live diagram: ${liveDiagram.components.length} components, ${liveDiagram.edges.length} edges; components lost in the final: ${lostComponents.length ? lostComponents.join(", ") : "none"}`);
-    console.log(`  live items:\n    ${Object.values(live.items).map((i) => `${i.id} [${i.kind}/${i.status}] ${i.title}`).join("\n    ")}`);
-  } else console.log("\nlive -> final: the final pass built the doc from scratch (no live record)");
+    console.log(`\nnames in the final doc: ${NAMES.map((n) => `${n} ${doc.includes(n) ? "yes" : "NO"}`).join(", ")}`);
+    const d = diagram(final);
+    console.log(`\ndiagram components (${d.components.length}):\n  ${d.components.join("\n  ")}`);
+    console.log(`diagram edges (${d.edges.length}):\n  ${d.edges.join("\n  ")}`);
+    console.log(`\noverview: ${final.meeting.overview}`);
+
+    if (live) {
+      const lost = Object.keys(live.items).filter((id) => !final.items[id]);
+      const changed = Object.keys(live.items)
+        .filter((id) => final.items[id])
+        .flatMap((id) => {
+          const a = live.items[id]!;
+          const b = final.items[id]!;
+          const out: string[] = [];
+          if (a.title !== b.title) out.push(`${id}: title "${a.title}" -> "${b.title}"`);
+          if (a.status !== b.status) out.push(`${id}: status ${a.status} -> ${b.status}`);
+          if (a.detail !== b.detail) out.push(`${id}: detail changed`);
+          return out;
+        });
+      const added = Object.keys(final.items).filter((id) => !live.items[id]);
+      const liveDiagram = diagram(live);
+      const lostComponents = Object.keys(live.components).filter((id) => !final.components[id]);
+      console.log(`\nlive -> final: live items ${Object.keys(live.items).length}, final items ${Object.keys(final.items).length}; lost ${lost.length ? lost.join(", ") : "none"}; added ${added.length ? added.map((id) => `${id} "${final.items[id]!.title}"`).join(", ") : "none"}`);
+      console.log(`  corrections:\n    ${changed.length ? changed.join("\n    ") : "none"}`);
+      console.log(`  live diagram: ${liveDiagram.components.length} components, ${liveDiagram.edges.length} edges; components lost in the final: ${lostComponents.length ? lostComponents.join(", ") : "none"}`);
+      console.log(`  live items:\n    ${Object.values(live.items).map((i) => `${i.id} [${i.kind}/${i.status}] ${i.title}`).join("\n    ")}`);
+    } else console.log("\nlive -> final: the final pass built the doc from scratch (no live record)");
+
+    console.log(`\n=== final doc ===\n${doc}`);
+  }
 
   console.log(`\n=== summary ===\n${m.manifest.outputs.summary ? readFileSync(m.manifest.outputs.summary, "utf8") : "(none)"}`);
   const usage = m.view().usage;
   console.log("=== cost per role ===");
   for (const [role, u] of Object.entries(usage.byRole)) console.log(`  ${role.padEnd(14)} ${String(u.calls).padStart(3)} calls  $${u.costUsd.toFixed(4)}  (in ${u.inputTokens}, out ${u.outputTokens}, cache read ${u.cacheReadTokens}, write ${u.cacheWriteTokens})`);
   console.log(`  ${"total".padEnd(14)} ${String(usage.total.calls).padStart(3)} calls  $${usage.total.costUsd.toFixed(4)}`);
-  console.log(`\n=== final doc ===\n${doc}`);
   console.log(`outputs: ${m.manifest.outputs.dir ?? join(m.dir, "final")}`);
   process.exit(0);
 }

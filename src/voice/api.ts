@@ -67,7 +67,7 @@ export function createApi(opts: ApiOptions) {
     if (notLive) return c.json({ error: notLive }, 503);
     const notReady = opts.ready();
     if (notReady) return c.json({ error: notReady }, 503);
-    const r = v.userId !== undefined ? await manager.startForUser(v.guildId, v.userId, v.requestedBy) : await manager.start(v.guildId, v.channelId, v.requestedBy);
+    const r = v.userId !== undefined ? await manager.startForUser(v.guildId, v.userId, v.requestedBy, v.doc) : await manager.start(v.guildId, v.channelId, v.requestedBy, undefined, v.doc);
     switch (r.kind) {
       case "not-in-voice":
         return c.json({ error: r.error, userId: v.userId, guildId: v.guildId }, 404);
@@ -123,10 +123,11 @@ export function createApi(opts: ApiOptions) {
     return c.json(live, 200, { ...noStore, ETag: etag });
   });
 
-  // The rendered doc and transcript, for a quick look (paths are in GET /meetings/:id).
+  // The notes as markdown, for a quick look: the final doc, else the summary (a meeting without
+  // the live doc has only that), else the live doc so far. Paths are in GET /meetings/:id.
   app.get("/meetings/:id/doc", async (c) => {
     const m = manager.get(c.req.param("id"));
-    const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.live.doc;
+    const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.summary ?? m?.manifest.outputs.live.doc;
     if (!path) return c.json({ error: "no such meeting" }, 404);
     return c.text(await readFile(path, "utf8").catch(() => ""), 200, { "Content-Type": "text/markdown; charset=utf-8" });
   });

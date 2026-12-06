@@ -72,6 +72,7 @@ describe("HTTP API", () => {
       },
       agent: () => null,
       agentNote: "test",
+      defaultDoc: "live",
       log: () => {},
       maxConcurrent: 2,
       config: { ...DEFAULT_MEETING_CONFIG, finalPollMs: 5 },

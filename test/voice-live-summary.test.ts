@@ -48,6 +48,8 @@ function setup(opts: { summarize?: boolean; summaryFails?: boolean } = {}) {
       return a;
     },
     agentNote: null,
+    // These tests are about the live doc; without this a meeting gets the notes after the call only.
+    defaultDoc: "live",
     log: () => {},
     maxConcurrent: 2,
     now: () => clock.ms,

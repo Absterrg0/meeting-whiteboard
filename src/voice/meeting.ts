@@ -26,7 +26,7 @@ import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublis
 import type { PublicLive } from "./publicTypes.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
-import { USAGE_ROLES, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
+import { USAGE_ROLES, type DocMode, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
 
 export interface MeetingConfig {
   checkpointMs: number;
@@ -75,9 +75,9 @@ export interface MeetingDeps {
   sink: MeetingSink;
   asr: AsrApi;
   source: VoiceSource;
-  /** A fresh agent for the live doc and one for the final rebuild; null = transcript only. */
+  /** A fresh agent for the live doc and one for the final rebuild; null = none can be made. Only called for meetings with doc "live". */
   agent: () => AgentRuntime | null;
-  /** Why there is no agent (shown in the status and outputs). */
+  /** Why no agent can be made (shown in the status and outputs). */
   agentNote: string | null;
   config: MeetingConfig;
   log: Logger;
@@ -93,6 +93,9 @@ export interface MeetingDeps {
   publishing?: MeetingPublishing | null;
 }
 
+/** docNote of a meeting that ran without the live doc. */
+export const DOC_OFF_NOTE = "the live doc was off for this meeting; the notes are in the summary";
+
 /** An agent that never calls a model: the transcript is kept, the doc stays empty. */
 export const TRANSCRIPT_ONLY: AgentRuntime = {
   config: { model: "none (transcript only)" },
@@ -106,7 +109,7 @@ function jsonl<T>(text: string): T[] {
     .map((l) => JSON.parse(l) as T);
 }
 
-export function newManifest(id: string, guildId: string, channelId: string, requestedBy: string, startedAt: Date, dir: string): MeetingManifest {
+export function newManifest(id: string, guildId: string, channelId: string, requestedBy: string, startedAt: Date, dir: string, doc: DocMode = "off"): MeetingManifest {
   return {
     version: 1,
     id,
@@ -115,6 +118,7 @@ export function newManifest(id: string, guildId: string, channelId: string, requ
     guildId,
     channelId,
     requestedBy,
+    doc,
     title: `Discord call ${startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`,
     status: "joining",
     startedAt: startedAt.toISOString(),
@@ -242,8 +246,18 @@ export class Meeting {
     });
   }
 
+  /** Manifests from before the choice existed had the live doc. */
+  docMode(): DocMode {
+    return this.manifest.doc ?? "live";
+  }
+
+  /** The doc agent for a meeting with the live doc; null when it is off or no agent can be made. */
+  private docAgent(): AgentRuntime | null {
+    return this.docMode() === "live" ? this.deps.agent() : null;
+  }
+
   private newSession(): MeetingSession {
-    const agent = this.deps.agent() ?? TRANSCRIPT_ONLY;
+    const agent = this.docAgent() ?? TRANSCRIPT_ONLY;
     const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false });
     s.on("error", () => {});
     return s;
@@ -641,10 +655,10 @@ export class Meeting {
       this.manifest.final!.lines = merged.length;
       this.manifest.final!.progress = 1;
 
-      const agent = this.deps.agent();
+      const agent = this.docAgent();
       const utterances = merged.map((l, idx) => toUtterance(l, idx));
       if (!agent) {
-        this.manifest.outputs.docNote = this.deps.agentNote ?? "no model configured";
+        this.manifest.outputs.docNote = this.docMode() === "off" ? DOC_OFF_NOTE : (this.deps.agentNote ?? "no model configured");
       } else if (!merged.length) {
         this.manifest.outputs.docNote = "nothing was said";
       } else {
@@ -664,7 +678,7 @@ export class Meeting {
       if (this.deps.summarize && merged.length) await this.writeSummary(dir, utterances);
       this.manifest.status = "done";
       this.manifest.final!.finishedAt = new Date(this.now()).toISOString();
-      this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}`);
+      this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}${this.manifest.outputs.summary ? ", summary written" : ", no summary"}`);
     } catch (e) {
       this.manifest.status = "failed";
       this.manifest.error = (e as Error).message;
@@ -769,6 +783,7 @@ export class Meeting {
       channelId: m.channelId,
       channelName: m.channelName ?? null,
       requestedBy: m.requestedBy,
+      doc: this.docMode(),
       title: m.title,
       status: m.status,
       startedAt: m.startedAt,

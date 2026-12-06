@@ -395,6 +395,7 @@ function managerWith(publishing: MeetingPublishing | null, root = mkdtempSync(jo
     },
     agent: () => null,
     agentNote: "no API key (test)",
+    defaultDoc: "live",
     log: () => {},
     maxConcurrent: 2,
     now: () => clock.ms,
