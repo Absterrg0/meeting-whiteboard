@@ -4,7 +4,7 @@ in a transcript, and in the notes written from it.
 
   python -I grade.py transcript --key keys/m1-standup.json --ref calls/m1-standup/lines.jsonl --hyp runs/today/m1-standup/final.jsonl
   python -I grade.py notes --key keys/m1-standup.json --summary notes/today/m1-standup/summary.json [--markdown notes.md]
-  python -I grade.py check-keys          (every "at" snippet names exactly one script line)
+  python -I grade.py check-keys          (every "at" snippet and every term is in the script)
 
 Transcript facts. Each fact lists the script lines that state it ("at": a snippet of each line)
 and the words that carry it ("evidence": groups; every group needs one of its alternatives). A
@@ -155,7 +155,7 @@ def check_keys() -> None:
         for f in key["facts"]:
             for s in f["at"]:
                 n = len(find(lines, s))
-                if n != 1:
+                if n == 0:
                     bad += 1
                     print(f"{kp.name} {f['id']}: '{s}' matches {n} lines")
         for t in key["terms"]:

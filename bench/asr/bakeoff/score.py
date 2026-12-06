@@ -15,7 +15,8 @@ Three levels, from strict to loose:
             "ऑपरेटिंग" both give "prtng"; "deploy" and "डिप्लॉय" both give "dply". This is
             what says whether a word survived in either script. It also merges some different
             short words, so it is only used for words of three or more letters in term recall,
-            and as a looser WER next to the other two.
+            and as a looser WER next to the other two. Matching a phrase also lets a word
+            carry up to two extra letters at its end ("minute" finds "minutes").
 """
 from __future__ import annotations
 
@@ -47,7 +48,9 @@ def _fold(s: str) -> str:
 def translit_word(w: str) -> str:
     if not DEVANAGARI.search(w):
         return _fold(w)
-    t = _fold(transliterate(w, sanscript.DEVANAGARI, sanscript.ISO))
+    t = transliterate(w, sanscript.DEVANAGARI, sanscript.ISO)
+    # Anusvara and chandrabindu are nasals: "ऑपरेटिंग" is "operating", not "oparetimg".
+    t = _fold(t.replace("ṁ", "n").replace("m̐", "n"))
     t = re.sub(r"[^a-z0-9]", "", t)
     # Schwa deletion at the end of the word: "kama" -> "kam", but keep "a" after a vowel ("aa").
     if len(t) > 2 and t.endswith("a") and t[-2] not in VOWELS:
@@ -68,6 +71,8 @@ def key_word(w: str) -> str:
     if t.isdigit():
         return t
     k = "".join(ch for ch in t if ch not in VOWELS and ch != "h")
+    # "w" after a consonant is a glide Devanagari often drops: "two" and "टू", "twenty" and "ट्वेंटी".
+    k = re.sub(r"(?<=[^w])w", "", k)
     k = re.sub(r"(.)\1+", r"\1", k)
     return k or t[:1]
 
