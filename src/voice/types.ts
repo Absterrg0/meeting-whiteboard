@@ -104,8 +104,15 @@ export interface MeetingManifest {
     startedAt: string | null;
     finishedAt: string | null;
     lines: number;
-    /** Where the final transcript's lines came from: the final transcription pass, or the live lines when that pass failed. */
-    source?: "final" | "live";
+    /**
+     * Where the final transcript's lines came from. "final": every utterance transcribed again
+     * after the call. "gaps" (FINAL_ASR=gaps): the live lines, plus the utterances the live pass
+     * missed, transcribed after the call. "live": the live lines alone, because the pass after
+     * the call failed.
+     */
+    source?: "final" | "gaps" | "live";
+    /** How many utterances were transcribed after the call. */
+    retranscribed?: number;
     /** Why the final transcription pass failed, when the live lines stood in for it. */
     asrError?: string | null;
   } | null;

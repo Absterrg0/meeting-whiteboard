@@ -27,6 +27,8 @@ export function frame(lvl: number): Buffer {
 export class FakeAsr implements AsrApi {
   utterances = 0;
   finalTracks: FinalTrack[] = [];
+  /** How many transcription jobs were started after a call. */
+  finalStarts = 0;
   fail = false;
   /** The final transcription job ends in an error (the worker restarted and lost it). */
   failFinal = false;
@@ -44,6 +46,7 @@ export class FakeAsr implements AsrApi {
 
   async startFinal(tracks: FinalTrack[]): Promise<string> {
     this.finalTracks = tracks;
+    this.finalStarts++;
     const lines: FinalLine[] = [];
     for (const t of tracks) {
       t.utterances.forEach((u, i) => {

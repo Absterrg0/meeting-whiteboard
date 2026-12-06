@@ -14,7 +14,7 @@ import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { DiscordGateway } from "./discord.js";
 import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
-import { DEFAULT_MEETING_CONFIG, type Logger } from "./meeting.js";
+import { DEFAULT_MEETING_CONFIG, finalAsrMode, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
 import { Publisher, shareUrl, type MeetingPublishing } from "./publish.js";
 import { agentSetup } from "./setup.js";
@@ -143,6 +143,7 @@ async function main() {
       emptyTimeoutMs: num("EMPTY_TIMEOUT_SECONDS", 120) * 1000,
       maxDurationMs: num("MAX_MEETING_HOURS", 4) * 3600_000,
       sinkAudio: env.SINK_AUDIO !== "0",
+      finalAsr: finalAsrMode(env.FINAL_ASR),
     },
   });
 

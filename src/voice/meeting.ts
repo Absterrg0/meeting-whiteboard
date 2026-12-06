@@ -40,6 +40,19 @@ export interface MeetingConfig {
   finalPollMs: number;
   /** Put audio in the sink (a git sink may not want it). */
   sinkAudio: boolean;
+  /**
+   * What is transcribed again after the call. "full": every stored utterance, and the result
+   * replaces the live lines. "gaps": only the utterances that have no live line (live
+   * transcription failed, or the service restarted before it got to them); the live lines stand.
+   */
+  finalAsr: FinalAsrMode;
+}
+
+export type FinalAsrMode = "full" | "gaps";
+
+/** FINAL_ASR: "gaps" transcribes only what the live pass missed; anything else is the full pass. */
+export function finalAsrMode(v: string | undefined): FinalAsrMode {
+  return v?.trim().toLowerCase() === "gaps" ? "gaps" : "full";
 }
 
 export const DEFAULT_MEETING_CONFIG: MeetingConfig = {
@@ -51,6 +64,7 @@ export const DEFAULT_MEETING_CONFIG: MeetingConfig = {
   liveConcurrency: 2,
   finalPollMs: 2000,
   sinkAudio: true,
+  finalAsr: "full",
 };
 
 export type Logger = (level: "info" | "warn" | "error", message: string) => void;
@@ -198,7 +212,8 @@ export async function summarizeStored(src: PublishSource, summarize: Summarize):
   const title = state?.meeting.title?.trim() || m.title;
   const attendees: string[] = [];
   for (const l of lines) if (!attendees.includes(l.speaker)) attendees.push(l.speaker);
-  const fromFinalPass = m.final?.source !== "live";
+  // "final": every utterance was transcribed again. "gaps": the live lines, plus the ones the live pass missed. "live": the pass after the call failed.
+  const source = m.final?.source ?? "final";
   const result = await summarize({
     title,
     transcript: lines.map((l, idx) => toUtterance(l, idx)),
@@ -206,8 +221,8 @@ export async function summarizeStored(src: PublishSource, summarize: Summarize):
     startedAt: m.startedAt,
     ...(m.endedAt ? { durationSec: Math.max(0, Math.round((Date.parse(m.endedAt) - Date.parse(m.startedAt)) / 1000)) } : {}),
     attendees,
-    // The final pass transcribes every stored utterance again, so a line that failed live is only missing when that pass failed too.
-    coverage: { lines: lines.length, failedUtterances: fromFinalPass ? 0 : (m.liveFailures ?? 0), transcript: fromFinalPass ? "final" : "live" },
+    // The pass after the call picks up what failed live, so a line is only missing when that pass failed too.
+    coverage: { lines: lines.length, failedUtterances: source === "live" ? (m.liveFailures ?? 0) : 0, transcript: source === "final" ? "final" : "live" },
   });
   // Who each owner is as a Discord user, for readers that ping people. Only in the JSON: the page as text has names.
   result.summary = { ...result.summary, actionItems: withOwnerIds(result.summary.actionItems, knownSpeakers(m.speakers)) };
@@ -655,8 +670,12 @@ export class Meeting {
     return this.finalizing;
   }
 
-  /** Every stored utterance, grouped by speaker, for the worker. */
-  finalTracks(): FinalTrack[] {
+  /**
+   * The stored utterances, grouped by speaker, for the worker. With `onlyGaps`, only those that
+   * have no line in the live transcript.
+   */
+  finalTracks(onlyGaps = false): FinalTrack[] {
+    const heard = new Set(onlyGaps ? this.lines.filter((l) => l.audio).map((l) => `${l.audio!.file}@${l.audio!.offset}`) : []);
     const byUser = new Map<string, FinalTrack["utterances"]>();
     for (const f of this.manifest.audioFiles) {
       if (!f.endsWith(".jsonl")) continue;
@@ -666,9 +685,10 @@ export class Meeting {
       const userId = f.split("/")[1]!;
       const list = byUser.get(userId) ?? [];
       for (const e of jsonl<AudioIndexEntry>(readFileSync(join(this.dir, safeRelPath(f)), "utf8"))) {
+        if (heard.has(`${pcmRel}@${e.offset}`)) continue;
         list.push({ start: e.start, path: pcmAbs, offset: e.offset, bytes: e.bytes });
       }
-      byUser.set(userId, list);
+      if (list.length) byUser.set(userId, list);
     }
     return [...byUser].map(([speaker, utterances]) => ({ speaker, utterances: utterances.sort((a, b) => a.start - b.start) }));
   }
@@ -683,7 +703,13 @@ export class Meeting {
         await this.session.finish();
       })().catch((e) => this.log("warn", `live doc: ${(e as Error).message}`));
 
-      const tracks = this.finalTracks();
+      // "gaps": the live lines are the transcript. Wait until every utterance has had its live
+      // attempt, then send only the ones that got no line.
+      const gaps = this.deps.config.finalAsr === "gaps";
+      if (gaps) await this.liveIdle();
+      const tracks = this.finalTracks(gaps);
+      const sent = tracks.reduce((n, t) => n + t.utterances.length, 0);
+      if (gaps) this.log("info", sent ? `transcribing ${sent} utterance(s) the live pass missed; the other lines are the live ones` : "the live transcript is complete; nothing is transcribed again");
       let covered = new Set<string>();
       let finalLines: FinalLine[] = [];
       let asrError: string | null = null;
@@ -700,7 +726,7 @@ export class Meeting {
       await liveDone;
       const merged = this.mergeFinal(finalLines, covered);
       if (asrError && !merged.length) throw new Error(`${asrError}, and there are no live lines to fall back on`);
-      Object.assign(this.manifest.final!, { source: asrError ? "live" : "final", asrError });
+      Object.assign(this.manifest.final!, { source: asrError ? "live" : gaps ? "gaps" : "final", asrError, retranscribed: asrError ? 0 : sent });
       const dir = join(this.dir, "final");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "transcript.jsonl"), merged.map((l) => JSON.stringify(l)).join("\n") + (merged.length ? "\n" : ""));
