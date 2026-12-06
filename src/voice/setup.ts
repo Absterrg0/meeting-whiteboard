@@ -7,6 +7,7 @@ import { configFromEnv, MeetingAgent } from "../agent/index.js";
 import { hasKey, parseModel } from "../agent/llm.js";
 import { Summarizer, summarizeWithRetry, summaryConfigFromEnv, summaryFallbackModel, type Summarize } from "../agent/summary.js";
 import { loadVocabulary, vocabularyPrompt } from "../agent/vocab.js";
+import type { SchedulePolicy } from "../session.js";
 import type { DocMode } from "./types.js";
 
 export interface AgentSetup {
@@ -23,6 +24,28 @@ export interface AgentSetup {
   /** The notes call with retries and the fallback model; null when there is no summarizer. */
   summarize: Summarize | null;
   vocabTerms: number;
+}
+
+/**
+ * When the live doc's model calls run (only meetings with the live doc make any):
+ *  - LIVE_BATCH_SECONDS: how long the scribe waits after a line before its turn, so that the
+ *    lines said meanwhile go in the same turn. Default 0.6. 20 gives about three turns a minute
+ *    at most instead of one per line.
+ *  - LIVE_CONSOLIDATE_SECONDS: how often a pass re-reads the recent meeting. Default 600; 0 = never.
+ * A value that is not a number of seconds from 0 up is ignored.
+ */
+export function liveSchedule(env: NodeJS.ProcessEnv = process.env): Partial<SchedulePolicy> {
+  const seconds = (name: string): number | null => {
+    const raw = env[name]?.trim();
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const out: Partial<SchedulePolicy> = {};
+  const batch = seconds("LIVE_BATCH_SECONDS");
+  if (batch !== null) out.debounceMs = Math.round(batch * 1000);
+  const consolidate = seconds("LIVE_CONSOLIDATE_SECONDS");
+  if (consolidate !== null) out.consolidateEverySec = consolidate;
+  return out;
 }
 
 /** VOICE_DOC: "live" (or the older "on") gives every meeting the live doc; anything else, only meetings that ask. */

@@ -128,13 +128,38 @@ All routes except `/health` and `/live/:slug` need `X-Meeting-Secret: <MEETING_S
 | Route | Body | Answer |
 |---|---|---|
 | `GET /health` | | `200 {ok, asr: {ready, model, queue}, discord: {ready, user, lastEventAt, resumedAt}, keepalive: {enabled, running, lastOkAt, lastError}, doc: {enabled, model, editorModel, summaryModel, vocabularyTerms}, live: {enabled}, publish: {enabled, remote, baseUrl, queued, running, pushes, failures, lastOkAt, lastError}}` |
-| `POST /meetings/start` | `{guildId, channelId, requestedBy}`, or `{userId, requestedBy}` with optional `guildId` (default `DISCORD_GUILD_ID`) to start in the voice channel that user is in. IDs are Discord snowflakes as strings; `requestedBy` is a user ID or display name. | `201 {id, status, channelId, channelName, ...}` for a new meeting. `404 {error, userId, guildId}` if that user is in no voice channel of the guild. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready, or the gateway is not live 30 s after a wake. |
+| `POST /meetings/start` | `{guildId, channelId, requestedBy}`, or `{userId, requestedBy}` with optional `guildId` (default `DISCORD_GUILD_ID`) to start in the voice channel that user is in. IDs are Discord snowflakes as strings; `requestedBy` is a user ID or display name. Optional `doc`: `"live"` gives this meeting the live doc, `"off"` notes after the call only; default `VOICE_DOC`, which is off. Anything else is a `400`. | `201 {id, status, channelId, channelName, ...}` for a new meeting. `404 {error, userId, guildId}` if that user is in no voice channel of the guild. `200` with the existing meeting if one already runs in that channel. `409 {error, id}` if the guild already has a meeting in another channel (one voice connection per guild). `403` if the channel is not allowed (another guild, the AFK channel, a stage channel, the deny list, or not on the allow list). `400` on a bad body. `503` if Discord or the ASR worker is not ready, or the gateway is not live 30 s after a wake. |
 | `POST /meetings/:id/stop` | none | `202 {id, status: "finalizing"}`. Idempotent. `404` if unknown. |
-| `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, status, startedAt, endedAt, speakers: [{userId, name}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress}, outputs: {transcript, doc, state, events, diagram, summary, summaryJson, live: {...}}, usage: {byRole: {scribe, editor, consolidation, review, decider, summary}, total}, shareUrl, published: {startedAt, finalAt, lastError}, error}`. Paths are absolute paths on the server. `usage` is the model spend so far, each entry `{calls, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd}`; it survives a restart. `shareUrl` is the meeting's page on the meetings site, or null when publishing is off (setup section 8). The start answer has the same fields. |
+| `POST /meetings/:id/summarize` | none | Writes the notes again from the stored transcript and pushes the page again. For a finished meeting whose notes failed or should be redone. `200 {id, model, usage, publishing, summary}`. `404` unknown meeting, `409` still recording or finalizing, `503` no notes model configured, `422` nothing was said, `502` the model call failed again. One model call. |
+| `GET /meetings/:id` | | `200` with `{id, guildId, channelId, requestedBy, doc, status, startedAt, endedAt, speakers: [{userId, name, label}], lines, live: {pendingUtterances, lagSec}, checkpoint: {seq, at}, final: {progress, source, retranscribed, asrError}, outputs: {transcript, doc, state, events, diagram, summary, summaryJson, summaryError, live: {...}}, usage: {byRole: {scribe, editor, consolidation, review, decider, summary}, total}, shareUrl, published: {startedAt, finalAt, lastError}, summary, error}`. `doc` is `"live"` or `"off"`. `summary` is the notes (the object under "Notes" below, with each action item's `ownerId`), or null while there are none. `final.source` says where the transcript's lines came from: `final`, `gaps` or `live`. Paths are absolute paths on the server. `usage` is the model spend so far, each entry `{calls, inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, costUsd}`; it survives a restart. `shareUrl` is the meeting's page on the meetings site, or null when publishing is off (setup section 8). The start answer has the same fields. A meeting that finished before a restart answers from its stored files with the same `speakers` list, `summary` and `shareUrl`; the fields that describe a running meeting (`live`, `lines`) are absent. |
 | `GET /live/:slug` | | For the meetings site's live view (setup section 9). `200 {version, status, title, channel, startedAt, elapsedSec, speakers, state, events, transcript}` while the meeting is joining, recording or finalizing, with `ETag: "<version>"`; `304` on a matching `If-None-Match`. Display names only, redacted like the published files: no IDs, audio or paths. `404` for any other slug or once the meeting is done. `401` on a wrong secret, `503` when `LIVE_SECRET` is not set. Always `Cache-Control: no-store`. |
 | `GET /meetings` | | recent meetings, same shape without the large fields |
 
 Status values: `joining`, `recording`, `finalizing`, `done`, `failed`.
+
+### Notes
+
+`summary` in `GET /meetings/:id`, `final/summary.json` on the server and `summary.json` on the meetings site are the same object (`MeetingSummary` in `src/agent/summary.ts`).
+
+| Field | Type | |
+|---|---|---|
+| `tldr` | string | Version 1. |
+| `topics` | `[{heading, points: string[]}]` | Version 1. |
+| `decisions` | `string[]` | Version 1. One sentence each. |
+| `actionItems` | `[{task, owner, due, ...}]` | Version 1: `task` string, `owner` string or null, `due` string or null, as it was said. |
+| `openQuestions` | `string[]` | Version 1. |
+| `nextSteps` | `string[]` | Version 1. Always empty since version 2: what is next is in the action items. |
+| `version` | `2` | |
+| `kind` | `design`, `standup`, `customer`, `planning` or `general` | What sort of call the notes were written as. |
+| `decisionDetails` | `[{text, reason, status, rejected, evidence}]` | The decisions again in the same order. `reason` string or null, `status` `firm` or `tentative`, `rejected` the options that lost. |
+| `actionItems[].dueDate` | `YYYY-MM-DD` or null | `due` resolved from the day of the call in `TEAM_TIMEZONE`, when the words name one day. |
+| `actionItems[].committed` | boolean | True when the owner took the task on in their own words. False when someone else gave it to them. |
+| `actionItems[].ownerId` | string or null | The owner's Discord user id, when the owner is exactly one speaker of the call. |
+| `evidence` | `{ts, speaker, quote}` or null | On each decision detail and action item: the transcript line behind it. The quote is looked up in the transcript in code. Null means it was not found there; the page marks the item. |
+| `date`, `attendees`, `durationSec` | | The day of the call, the speakers, the length. |
+| `coverage` | `{lines, failedUtterances, transcript}` | `failedUtterances` above 0 means part of the call has no transcript. |
+
+The version 1 fields keep their names and types in every later version. Readers that parse the notes (Kurama) rely on them.
 
 ## Transcription settings
 

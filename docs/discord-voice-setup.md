@@ -186,7 +186,15 @@ What the service returns: `{version, status, title, channel, startedAt, elapsedS
 
 ## 10. Summary, vocabulary and cost
 
-**Summary.** After the final pass, one call to `SUMMARY_MODEL` (default `anthropic/claude-sonnet-5-5`, effort `SUMMARY_EFFORT=low`) writes the summary: a TL;DR, key points under topic headings, decisions, action items, open questions and next steps. It is in plain English even when the call was in Hindi or mixed. An owner who neither spoke nor was named in the call is dropped, and so is a due date that was never said. A failed summary call does not fail the meeting. `SUMMARY_MODEL=off` turns it off.
+**Notes after the call.** This is what a meeting gets by default. When the call ends, one call to `SUMMARY_MODEL` (default `anthropic/claude-sonnet-5-5`, effort `SUMMARY_EFFORT=medium`) writes the notes from the transcript: a TL;DR, action items, decisions with their reasons, open questions, and key points under topic headings. It is in plain English even when the call was in Hindi or mixed. The prompt handles a design discussion, a standup, a customer call and a planning call differently.
+
+Every decision and action item cites a transcript line: timestamp, speaker and a short quote. Code looks the quote up in the transcript. An item whose quote is not there is kept and marked "quote not found in the transcript" on the page. An owner who neither spoke nor was named is dropped, and so is a due date that was never said. An owner whose cited line is someone else's is marked "assigned, not confirmed". "Friday" becomes a date from the day of the call in `TEAM_TIMEZONE`.
+
+The notes are not lost to one failure. If the transcription pass after the call fails, they are written from the live lines. The model call is tried three times, then once on `SUMMARY_FALLBACK_MODEL`. If that fails too, the transcript is still published, `outputs.summaryError` says why, and `POST /meetings/:id/summarize` writes the notes later. `SUMMARY_MODEL=off` turns the notes off.
+
+**The live doc** is the whiteboard and diagram written during the call. It is most of a meeting's model cost (on the nine eval transcripts: $4.29 measured for the live pipeline, against an estimated $0.65 for the notes calls alone), so it is per meeting: a start request with `"doc": "live"`. `VOICE_DOC=live` gives it to every meeting. `LIVE_BATCH_SECONDS` and `LIVE_CONSOLIDATE_SECONDS` set how often its model calls run.
+
+**After the call.** `FINAL_ASR=full` transcribes the whole call again and replaces the live lines. `FINAL_ASR=gaps` keeps the live lines and transcribes only the utterances that have no live line, so the notes are written minutes sooner. `final.source` in `GET /meetings/:id` says which happened.
 
 **Vocabulary.** `config/vocabulary.txt` lists the team's names, one per line, with the forms Whisper tends to produce: `OpenClaw = open-claw | open claw`. `VOCAB` in `.env` adds terms ahead of the file's, separated by commas or semicolons. Whisper gets the terms as hotwords. The scribe, the editor and the summary get them as canonical spellings, with the misheard forms. Whisper sometimes copies the prompt into its output on silence; the worker removes a leading run of three or more vocabulary terms from a line.
 

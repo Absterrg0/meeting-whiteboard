@@ -18,7 +18,7 @@ import { emptyUsage, mergeUsage, type AgentRuntime, type Usage } from "../agent/
 import type { Summarize, SummaryResult } from "../agent/summary.js";
 import { toMermaid } from "../core/render.js";
 import { formatTs, type ChangeEvent, type DocState, type Utterance } from "../core/types.js";
-import { MeetingSession, runFinalCorrection, runHeadless } from "../session.js";
+import { MeetingSession, runFinalCorrection, runHeadless, type SchedulePolicy } from "../session.js";
 import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
@@ -46,6 +46,12 @@ export interface MeetingConfig {
    * transcription failed, or the service restarted before it got to them); the live lines stand.
    */
   finalAsr: FinalAsrMode;
+  /**
+   * When the live doc's model calls run, for a meeting that has the live doc: overrides of the
+   * session's defaults (src/session.ts DEFAULT_SCHEDULE). A longer debounce gives the scribe
+   * several lines per turn, and so fewer turns.
+   */
+  schedule?: Partial<SchedulePolicy>;
 }
 
 export type FinalAsrMode = "full" | "gaps";
@@ -329,7 +335,7 @@ export class Meeting {
 
   private newSession(): MeetingSession {
     const agent = this.docAgent() ?? TRANSCRIPT_ONLY;
-    const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false });
+    const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false, ...(this.deps.config.schedule ? { schedule: this.deps.config.schedule } : {}) });
     s.on("error", () => {});
     return s;
   }

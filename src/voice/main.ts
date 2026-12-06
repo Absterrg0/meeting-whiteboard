@@ -17,7 +17,7 @@ import { MeetingManager } from "./manager.js";
 import { DEFAULT_MEETING_CONFIG, finalAsrMode, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
 import { Publisher, shareUrl, type MeetingPublishing } from "./publish.js";
-import { agentSetup } from "./setup.js";
+import { agentSetup, liveSchedule } from "./setup.js";
 import { LocalDirSink } from "./sink.js";
 
 const env = process.env;
@@ -144,6 +144,7 @@ async function main() {
       maxDurationMs: num("MAX_MEETING_HOURS", 4) * 3600_000,
       sinkAudio: env.SINK_AUDIO !== "0",
       finalAsr: finalAsrMode(env.FINAL_ASR),
+      schedule: liveSchedule(env),
     },
   });
 

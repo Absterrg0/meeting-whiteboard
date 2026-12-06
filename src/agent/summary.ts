@@ -245,7 +245,7 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
   const lines: Utterance[] = transcript.map((u, idx) => ({ ...u, idx }));
   const said = ` ${norm(lines.map((u) => u.text).join(" "))} `;
   const speakers = new Set(lines.map((u) => norm(u.speaker)));
-  // "Parv" for the speaker "Parv Sharma", and the other way round.
+  // "Tamsin" for the speaker "Tamsin Hale", and the other way round.
   const sameName = (a: string, b: string) => a === b || a.split(" ").includes(b) || b.split(" ").includes(a);
   const isSpeaker = (owner: string) => [...speakers].some((sp) => sameName(sp, owner));
   const wasSaid = (phrase: string | null | undefined) => {
