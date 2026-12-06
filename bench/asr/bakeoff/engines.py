@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from types import SimpleNamespace
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -99,6 +100,21 @@ class BakeoffEngine(Engine):
                 return p
 
             self.model.get_prompt = get_prompt
+
+            # CTranslate2 returns the prompt tokens after the language token as part of the
+            # result ([<|mixedcode|>, <|transcribe|>, <|notimestamps|>, text...]). Suppressing the
+            # token cannot remove that echo, and the engine reads 51866 as a 30.02 s timestamp and
+            # drops the whole text as "past the end of the audio". Drop it from the result.
+            gwf = self.model.generate_with_fallback
+            mid = self.mixedcode_id
+
+            def generate_with_fallback(enc, prompt, tokenizer, options):
+                result, avg_logprob, temp, cr = gwf(enc, prompt, tokenizer, options)
+                ids = [t for t in result.sequences_ids[0] if t != mid]
+                fixed = SimpleNamespace(sequences_ids=[ids], no_speech_prob=result.no_speech_prob)
+                return fixed, avg_logprob, temp, cr
+
+            self.model.generate_with_fallback = generate_with_fallback
         self.languages_seen: Dict[str, int] = {}
 
     def _options(self, preset, tokenizer, timestamps, max_new_tokens):
@@ -170,7 +186,58 @@ class BakeoffEngine(Engine):
         return super()._decode_once(audio, preset, prompt, language)
 
 
-def build(name: str, models: str, threads: int, vocab_file: Optional[str]) -> BakeoffEngine:
+class GroqEngine(Engine):
+    """
+    The service's Engine with Groq's hosted Whisper in place of the local model: the service's
+    own VAD, utterance and final-pass chunking (transcribe_utterance, transcribe_track) run as
+    they are; each window they would decode goes to Groq instead (groq_asr.transcribe, paced by
+    the shared per-model ledger). The prompt is the one the service builds for the window, plus
+    the vocabulary terms (the local model gets those as hotwords).
+    """
+
+    def __init__(self, model: str, language: Optional[str], vocab, languages=("en", "hi")):
+        import time as _time
+
+        import groq_asr
+
+        self.groq = groq_asr
+        self.groq_model = model
+        self.groq_language = language
+        self.model_name = f"groq/{groq_asr.MODELS[model]}"
+        self.languages = list(languages)
+        self.vocab = vocab
+        self.load_sec = 0.0
+        self.ledger = groq_asr.Ledger(model)
+        self.languages_seen: Dict[str, int] = {}
+        self._t = _time
+
+    def decode_window(self, audio, preset, prompt, timestamps=True):
+        terms = self.vocab.hotwords
+        full = f"{prompt} Terms: {terms}." if prompt and terms else (prompt or None)
+        audio = audio[: SAMPLE_RATE * 30]
+        dur = audio.size / SAMPLE_RATE
+        resp, _rec = self.groq.transcribe(audio, self.groq_model, self.groq_language, full, "svc-final" if timestamps else "svc-live", self.ledger)
+        name = (resp.get("language") or "").lower()
+        lang = {"hindi": "hi", "english": "en"}.get(name, name[:2] or "hi")
+        self.languages_seen[lang] = self.languages_seen.get(lang, 0) + 1
+        if timestamps:
+            segs = [(float(x["start"]), min(float(x["end"]), dur), (x.get("text") or "").strip()) for x in resp.get("segments") or []]
+            segs = [x for x in segs if x[2] and x[0] < dur]
+        else:
+            text = (resp.get("text") or "").strip()
+            segs = [(0.0, dur, text)] if text else []
+        return lang, 1.0, segs
+
+
+def build(name: str, models: str, threads: int, vocab_file: Optional[str]):
+    if name.startswith("groq-"):
+        # groq-<turbo|large-v3>[-<hi|en>]: model, and the language passed to Groq (default: detect)
+        rest = name[len("groq-") :]
+        lang = None
+        for l in ("hi", "en"):
+            if rest.endswith("-" + l):
+                rest, lang = rest[: -len(l) - 1], l
+        return GroqEngine(rest, lang, load_vocabulary(vocab_file))
     spec = CANDIDATES[name]
     model = MODEL_PATHS[spec["model"]]
     local = Path(models) / model
@@ -190,7 +257,7 @@ def build(name: str, models: str, threads: int, vocab_file: Optional[str]) -> Ba
     )
 
 
-def from_env() -> BakeoffEngine:
+def from_env():
     return build(
         os.environ.get("BAKEOFF_CANDIDATE", "today"),
         os.environ["BAKEOFF_MODELS"],

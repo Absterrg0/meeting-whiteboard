@@ -106,6 +106,10 @@ def has(keys: List[str], alts: List[str]) -> bool:
     return any(score.contains(keys, a) for a in alts)
 
 
+def deva(text: str) -> str:
+    return " ".join(w for w in score.words(text) if score.DEVANAGARI.search(w))
+
+
 def grade_transcript(key: dict, ref: List[dict], hyp: List[dict]) -> dict:
     al = Aligner(ref, hyp)
     facts = []
@@ -141,6 +145,11 @@ def grade_transcript(key: dict, ref: List[dict], hyp: List[dict]) -> dict:
         "wer": round(score.wer([score.basic(x) for x in rtext], [score.basic(x) for x in htext]), 4),
         "wer_translit": round(score.wer([score.translit(x) for x in rtext], [score.translit(x) for x in htext]), 4),
         "wer_key": round(score.wer([score.key(x) for x in rtext], [score.key(x) for x in htext]), 4),
+        "cer": round(score.cer([score.basic(x) for x in rtext], [score.basic(x) for x in htext]), 4),
+        "cer_translit": round(score.cer([score.translit(x) for x in rtext], [score.translit(x) for x in htext]), 4),
+        # Hindi only: the Devanagari words of the script against the Devanagari words of the
+        # transcript, per speaker. Hindi written in Latin script counts as lost here.
+        "cer_hindi": round(score.cer([deva(x) for x in rtext], [deva(x) for x in htext]), 4),
         "lost": [f["id"] for f in facts if not f["kept"]],
         "terms": terms,
     }

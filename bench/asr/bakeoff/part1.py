@@ -117,6 +117,7 @@ def run(a) -> None:
         "peak_rss_mb": round(ru1.ru_maxrss / 1024),
         "languages_seen": eng.languages_seen,
     }
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(json.dumps({"meta": meta}) + "\n")
         for x in subset:
@@ -137,6 +138,17 @@ def score_files(a) -> None:
     for (cand, mode), g in groups.items():
         items, metas = g["items"], g["metas"]
         refs, hyps = [x["ref"] for x in items], [x["hyp"] or "" for x in items]
+        if mode == "final":
+            # The final pass glues a recording's segments into chunks and gives a chunk's text to
+            # one of them, so a final run is scored per recording: all its references against all
+            # its output, in order.
+            recs: dict = {}
+            for x in items:
+                r = recs.setdefault(x["rec"], [[], []])
+                r[0].append(x["ref"])
+                r[1].append(x["hyp"] or "")
+            refs = [" ".join(v[0]) for v in recs.values()]
+            hyps = [" ".join(h for h in v[1] if h) for v in recs.values()]
         langs: dict = {}
         for x in items:
             langs[x["lang"] or "none"] = langs.get(x["lang"] or "none", 0) + 1
