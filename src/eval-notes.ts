@@ -232,7 +232,7 @@ async function judgeWithModel(spec: string, input: JudgeInput): Promise<JudgeRes
     instructions: NOTES_JUDGE_SYSTEM,
     prompt: judgeRequest(input),
     output: Output.object({ schema: JudgeOutput }),
-    providerOptions: providerOptions(ref, "low"),
+    providerOptions: providerOptions(ref, "low", { cache: false }),
     maxOutputTokens: 16000,
   });
   const usage = emptyUsage();

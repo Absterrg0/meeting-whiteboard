@@ -6,7 +6,7 @@
  * item's owner must be someone who spoke or who was named, and its due date must have been said,
  * or the field is cleared. The markdown (summary.md) is rendered from the checked structure.
  */
-import { generateText, Output, type LanguageModel } from "ai";
+import { generateText, Output } from "ai";
 import { z } from "zod";
 import { toMarkdown } from "../core/render.js";
 import type { DocState, Utterance } from "../core/types.js";
@@ -152,22 +152,19 @@ export function summaryRequest(config: SummaryConfig, input: SummaryInput): { sy
 }
 
 export class Summarizer {
-  /** `model` replaces the provider's model (tests pass a mock). */
-  constructor(
-    public config: SummaryConfig,
-    private model?: LanguageModel,
-  ) {}
+  constructor(public config: SummaryConfig) {}
 
   async run(input: SummaryInput): Promise<SummaryResult> {
     const ref = parseModel(this.config.model);
     const usage = emptyUsage();
     const req = summaryRequest(this.config, input);
     const res = await generateText({
-      model: this.model ?? languageModel(ref),
+      model: languageModel(ref),
       instructions: { role: "system", content: req.system },
       prompt: req.prompt,
       output: Output.object({ schema: SummarySchema }),
-      providerOptions: providerOptions(ref, this.config.effort),
+      // One call per meeting: nothing would read a cache entry of it.
+      providerOptions: providerOptions(ref, this.config.effort, { cache: false }),
       maxOutputTokens: 8000,
       abortSignal: input.signal,
     });

@@ -35,7 +35,15 @@ export function parseModel(spec: string): ModelRef {
   throw new Error(`cannot tell the provider of model '${spec}'; write it as anthropic/<id> or openai/<id>`);
 }
 
+let modelFactory: ((ref: ModelRef) => LanguageModel) | null = null;
+
+/** Tests put mock models in place of the providers'; null restores the providers. */
+export function setModelFactory(factory: ((ref: ModelRef) => LanguageModel) | null) {
+  modelFactory = factory;
+}
+
 export function languageModel(ref: ModelRef): LanguageModel {
+  if (modelFactory) return modelFactory(ref);
   return ref.provider === "anthropic" ? anthropic(ref.id) : openai(ref.id);
 }
 
@@ -51,20 +59,20 @@ export function hasKey(ref: ModelRef): boolean {
  * thinking blocks are bound to that exact prefix). `drop_block` is only a safety net:
  * if a prefix ever differs, stale thinking is dropped instead of failing the request.
  * OpenAI: reasoning effort; prefix caching is automatic.
+ *
+ * `cache: false` is for a one-off call (the summary, a review pass, an editor run, a judge):
+ * nothing reads its request again within the cache's lifetime, so writing it to the cache only
+ * adds the write premium (25% of the input price). A breakpoint on a constant system prompt
+ * (CACHE_BREAKPOINT) still works without it.
  */
-export function providerOptions(ref: ModelRef, effort: Effort, opts: { fastThinking?: boolean } = {}): ProviderOptions {
+export function providerOptions(ref: ModelRef, effort: Effort, opts: { fastThinking?: boolean; cache?: boolean } = {}): ProviderOptions {
   if (ref.provider === "anthropic") {
+    const cache: Record<string, JSONValue> = opts.cache === false ? {} : { cacheControl: { type: "ephemeral" } };
     // Sonnet 5.5's lightest mode: no upfront thinking, only short notes between tool calls.
     if (opts.fastThinking && ref.id === "claude-sonnet-5-5" && effort !== "high") {
-      return { anthropic: { effort, thinking: { type: "between_tools" }, cacheControl: { type: "ephemeral" } } };
+      return { anthropic: { effort, thinking: { type: "between_tools" }, ...cache } };
     }
-    return {
-      anthropic: {
-        effort,
-        thinking: { type: "adaptive", blockBinding: { prefixMismatchBehavior: "drop_block" } },
-        cacheControl: { type: "ephemeral" },
-      },
-    };
+    return { anthropic: { effort, thinking: { type: "adaptive", blockBinding: { prefixMismatchBehavior: "drop_block" } }, ...cache } };
   }
   return { openai: { reasoningEffort: effort } };
 }
