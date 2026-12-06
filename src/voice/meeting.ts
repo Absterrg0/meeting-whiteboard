@@ -24,6 +24,7 @@ import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
 import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind, type PublishSource } from "./publish.js";
 import type { PublicLive } from "./publicTypes.js";
+import { knownSpeakers, withOwnerIds } from "./owners.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
 import { USAGE_ROLES, type DocMode, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
@@ -208,6 +209,8 @@ export async function summarizeStored(src: PublishSource, summarize: Summarize):
     // The final pass transcribes every stored utterance again, so a line that failed live is only missing when that pass failed too.
     coverage: { lines: lines.length, failedUtterances: fromFinalPass ? 0 : (m.liveFailures ?? 0), transcript: fromFinalPass ? "final" : "live" },
   });
+  // Who each owner is as a Discord user, for readers that ping people. Only in the JSON: the page as text has names.
+  result.summary = { ...result.summary, actionItems: withOwnerIds(result.summary.actionItems, knownSpeakers(m.speakers)) };
   return {
     result,
     files: [
@@ -512,9 +515,7 @@ export class Meeting {
 
   /** The label a user's lines get: display name, made unique if two people share it. */
   speakerLabel(userId: string): string {
-    const name = this.manifest.speakers[userId]?.name ?? `User ${userId.slice(-4)}`;
-    const clash = Object.entries(this.manifest.speakers).some(([id, s]) => id !== userId && s.name === name);
-    return clash ? `${name} (${userId.slice(-4)})` : name;
+    return knownSpeakers(this.manifest.speakers).find((s) => s.userId === userId)?.label ?? `User ${userId.slice(-4)}`;
   }
 
   private onSegment(seg: SpeechSegment) {
@@ -869,7 +870,7 @@ export class Meeting {
       startedAt: m.startedAt,
       endedAt: m.endedAt,
       stopReason: m.stopReason,
-      speakers: Object.entries(m.speakers).map(([userId, s]) => ({ userId, name: s.name, label: this.speakerLabel(userId) })),
+      speakers: knownSpeakers(m.speakers),
       lines: this.lines.length,
       live: {
         pendingUtterances: this.liveQueue.length + this.inflight,
@@ -887,8 +888,37 @@ export class Meeting {
       shareUrl: this.shareUrl(),
       published: m.published ?? null,
       error: m.error,
+      summary: storedSummary(m.outputs?.summaryJson ? readText(join(this.dir, safeRelPath(SUMMARY_FILES.json))) : null),
     };
   }
+}
+
+/** final/summary.json as an object (the notes, with each action item's ownerId), or null. */
+export function storedSummary(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What GET /meetings/:id answers for a meeting that is no longer in memory (finished before a
+ * restart), from its stored files: the manifest, with the speakers as the same list a meeting in
+ * memory gives, and the notes.
+ */
+export function storedView(manifest: MeetingManifest, summaryJson: string | null | undefined, shareUrl: string | null) {
+  return {
+    ...manifest,
+    channelName: manifest.channelName ?? null,
+    doc: manifest.doc ?? ("live" as DocMode),
+    speakers: knownSpeakers(manifest.speakers ?? {}),
+    shareUrl,
+    published: manifest.published ?? null,
+    summary: storedSummary(summaryJson),
+  };
 }
 
 function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {

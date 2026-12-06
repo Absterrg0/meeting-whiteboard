@@ -9,8 +9,9 @@ import type { MeetingSink } from "./sink.js";
 import { readFile } from "node:fs/promises";
 import { MANIFEST } from "./sink.js";
 import { validStart, type MeetingManager } from "./manager.js";
-import { transcriptMarkdown } from "./meeting.js";
+import { SUMMARY_FILES, storedView, transcriptMarkdown } from "./meeting.js";
 import { SLUG_RE } from "./publish.js";
+import type { MeetingManifest } from "./types.js";
 
 /**
  * Constant-time comparison of the presented secret with the configured one. Both are hashed
@@ -122,8 +123,8 @@ export function createApi(opts: ApiOptions) {
     const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
     const manifest = files?.get(MANIFEST);
     if (!manifest) return c.json({ error: "no such meeting" }, 404);
-    const parsed = JSON.parse(manifest.toString("utf8")) as { slug?: string; published?: unknown };
-    return c.json({ ...parsed, shareUrl: manager.shareUrl(parsed.slug), published: parsed.published ?? null });
+    const parsed = JSON.parse(manifest.toString("utf8")) as MeetingManifest;
+    return c.json(storedView(parsed, files?.get(SUMMARY_FILES.json)?.toString("utf8"), manager.shareUrl(parsed.slug)));
   });
 
   app.get("/meetings", async (c) => c.json({ meetings: await manager.list() }));

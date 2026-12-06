@@ -52,7 +52,7 @@ function publishingSetup(dataDir: string, docModel: string | null): { publishing
   return {
     publisher,
     baseUrl,
-    publishing: { publisher, shareUrl: (slug) => shareUrl(baseUrl, slug), info: { docModel, asrModel: env.ASR_MODEL?.trim() || "large-v3-turbo" } },
+    publishing: { publisher, shareUrl: (slug) => shareUrl(baseUrl, slug), info: { docModel, asrModel: env.ASR_MODEL?.trim() || "large-v3-turbo", ownerIds: !/^(off|0|false|no)$/i.test(env.PUBLISH_OWNER_IDS?.trim() ?? "") } },
   };
 }
 

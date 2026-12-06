@@ -30,6 +30,8 @@ export class FakeAsr implements AsrApi {
   fail = false;
   /** The final transcription job ends in an error (the worker restarted and lost it). */
   failFinal = false;
+  /** What the final pass hears, by loudness (1000, 2000, ...); default "final level <n>". */
+  finalText: Record<number, string> = {};
   private jobs = new Map<string, FinalJobView>();
 
   async utterance(pcm: Buffer): Promise<UtteranceResult> {
@@ -47,7 +49,8 @@ export class FakeAsr implements AsrApi {
       t.utterances.forEach((u, i) => {
         const buf = readFileSync(u.path).subarray(u.offset, u.offset + u.bytes);
         const speech = speechOnly(buf);
-        lines.push({ speaker: t.speaker, utt: i, start: u.start, end: u.start + buf.length / 32000, text: `final level ${Math.round(level(speech) / 100) * 100}`, language: "en" });
+        const lvl = Math.round(level(speech) / 100) * 100;
+        lines.push({ speaker: t.speaker, utt: i, start: u.start, end: u.start + buf.length / 32000, text: this.finalText[lvl] ?? `final level ${lvl}`, language: "en" });
       });
     }
     const id = `job${this.jobs.size + 1}`;

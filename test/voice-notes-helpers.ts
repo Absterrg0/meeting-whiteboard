@@ -30,6 +30,8 @@ export interface SetupOptions {
   asr?: FakeAsr;
   /** Reuse another setup's directories (a restarted service). */
   root?: string;
+  /** PUBLISH_OWNER_IDS: false publishes no Discord user id at all. */
+  ownerIds?: boolean;
 }
 
 export function setup(opts: SetupOptions = {}) {
@@ -56,7 +58,7 @@ export function setup(opts: SetupOptions = {}) {
       },
     },
     shareUrl: (slug) => shareUrl("https://notes.example.app", slug),
-    info: { docModel: "fake", asrModel: "fake" },
+    info: { docModel: "fake", asrModel: "fake", ...(opts.ownerIds === undefined ? {} : { ownerIds: opts.ownerIds }) },
   };
   const manager = new MeetingManager({
     meetingsDir: join(root, "meetings"),
