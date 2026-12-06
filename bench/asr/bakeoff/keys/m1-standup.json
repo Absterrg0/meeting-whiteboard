@@ -1,0 +1,42 @@
+{
+  "meeting": "m1-standup",
+  "date": "2026-12-07",
+  "people": ["Aarav", "Priya", "Rohan", "Sneha", "Kabir"],
+  "facts": [
+    {"id": "priya-done-webhook", "kind": "task", "owner": "Priya", "desc": "Priya finished the webhook retry logic for GitHub pull request events", "at": ["Kurama के webhook handler"], "evidence": [["webhook"], ["retry"]]},
+    {"id": "priya-linear-sync", "kind": "task", "owner": "Priya", "desc": "Priya works on the Linear sync today", "at": ["आज मैं Linear sync"], "evidence": [["Linear"], ["sync"]]},
+    {"id": "priya-blocker-admin", "kind": "task", "owner": "Priya", "desc": "Priya is blocked on admin access to the GitHub app settings", "at": ["admin access चाहिए"], "evidence": [["GitHub"], ["admin"], ["access"]]},
+    {"id": "aarav-gives-access", "kind": "task", "owner": "Aarav", "desc": "Aarav gives Priya and Kabir their access today", "at": ["Priya और Kabir का access", "Priya वाले access के साथ"], "evidence": [["Priya"], ["access"]]},
+    {"id": "rohan-done-share", "kind": "task", "owner": "Rohan", "desc": "Rohan finished the share page on Vercel", "at": ["finished the share page"], "evidence": [["share page"], ["Vercel"]]},
+    {"id": "rohan-dark-copy", "kind": "task", "owner": "Rohan", "desc": "Rohan does dark mode and the transcript copy button", "at": ["मैं dark mode करूँगा"], "evidence": [["dark mode"], ["copy"]]},
+    {"id": "rohan-pr-wednesday", "kind": "due", "owner": "Rohan", "desc": "Rohan's pull request by Wednesday", "at": ["Pull request मैं Wednesday", "Yes, Wednesday."], "evidence": [["Wednesday", "वेडनेसडे", "बुधवार"]]},
+    {"id": "sneha-bug", "kind": "number", "owner": "Sneha", "desc": "Kakashi leaves the call after two minutes of silence", "at": ["दो minute तक कोई नहीं बोलता"], "evidence": [["दो minute", "two minute", "2 minute", "2 min", "दो मिनट"]]},
+    {"id": "sneha-ticket-kabir", "kind": "task", "owner": "Sneha", "desc": "Sneha files a Linear ticket with the logs and assigns it to Kabir", "at": ["Linear ticket बनाऊँगी"], "evidence": [["Linear"], ["ticket"], ["Kabir"]]},
+    {"id": "sneha-37-tests", "kind": "number", "owner": "Sneha", "desc": "Regression suite has 37 tests, one flaky (Docker Compose)", "at": ["thirty seven tests"], "evidence": [["thirty seven", "37", "सैंतीस"], ["Docker"]]},
+    {"id": "kabir-wer-35", "kind": "number", "owner": "Kabir", "desc": "Hindi WER is 35 percent", "at": ["Hindi का WER thirty five"], "evidence": [["thirty five", "35", "पैंतीस"]]},
+    {"id": "kabir-lag-14", "kind": "number", "owner": "Kabir", "desc": "Live transcript runs up to 14 percent slower when hp-4 is busy", "at": ["fourteen percent तक पीछे", "real time से fourteen percent"], "evidence": [["fourteen", "14", "चौदह"]]},
+    {"id": "kabir-takes-bug", "kind": "task", "owner": "Kabir", "desc": "Kabir takes the empty timeout bug", "at": ["Sneha वाला bug देखूँगा", "मुझे दे दो, मैं देख लूँगा"], "evidence": [["देख"], ["bug", "दे दो"]]},
+    {"id": "kabir-memory-3gb", "kind": "number", "owner": "Kabir", "desc": "Kabir checks memory; the container is near 3 GB", "at": ["three GB के आस पास"], "evidence": [["memory"], ["three GB", "3 GB", "3GB", "तीन GB"]]},
+    {"id": "kabir-maritime-access", "kind": "task", "owner": "Kabir", "desc": "Kabir needs Maritime box access", "at": ["Maritime box का access"], "evidence": [["Maritime"], ["access"]]},
+    {"id": "kabir-thursday", "kind": "due", "owner": "Kabir", "desc": "The bug fix by Thursday, not promised", "at": ["Thursday तक कोशिश करूँगा", "bug Thursday शाम तक"], "evidence": [["Thursday", "थर्सडे", "गुरुवार"]]},
+    {"id": "aarav-release-notes", "kind": "task", "owner": "Aarav", "desc": "Aarav writes the release notes today", "at": ["release notes लिखूँगा"], "evidence": [["release notes"]]},
+    {"id": "aarav-vidyut-tuesday", "kind": "task", "owner": "Aarav", "desc": "Aarav wrote the Vidyut Learning proposal; their call is Tuesday", "at": ["Vidyut Learning के लिए"], "evidence": [["Vidyut"], ["proposal"], ["Tuesday", "ट्यूज़डे", "मंगलवार"]]},
+    {"id": "release-friday-else-monday", "kind": "decision", "owner": null, "desc": "Release Friday if the bug is fixed, otherwise Monday", "at": ["Friday को release"], "evidence": [["Friday", "फ्राइडे", "शुक्रवार"], ["Monday", "मंडे", "सोमवार"]]},
+    {"id": "sneha-blocks-release", "kind": "decision", "owner": "Sneha", "desc": "Sneha will block the release if the bug is not fixed", "at": ["release को block करूँगी"], "evidence": [["block"]]},
+    {"id": "lunch-friday-one", "kind": "number", "owner": "Sneha", "desc": "Team lunch Friday at one o'clock, Sneha organises", "at": ["one o'clock"], "evidence": [["one o'clock", "1 o'clock", "1:00", "1 बजे", "एक बजे", "o'clock"]]}
+  ],
+  "terms": ["Kurama", "webhook", "GitHub", "pull request", "Linear", "Kakashi", "Vercel", "dark mode", "timestamps", "Discord", "empty timeout", "regression", "Docker Compose", "hp-4", "faster-whisper", "Maritime", "release notes", "Vidyut Learning"],
+  "notes": [
+    {"id": "kind", "type": "kind", "kind": "standup"},
+    {"id": "act-linear-sync", "type": "action", "desc": "Priya: Linear sync", "task": "linear", "owner": "Priya"},
+    {"id": "act-access", "type": "action", "desc": "Aarav: access for Priya (and Kabir) today", "task": "access|admin|permission", "owner": "Aarav", "dueDate": "2026-12-07"},
+    {"id": "act-rohan-pr", "type": "action", "desc": "Rohan: dark mode and copy button PR by Wednesday", "task": "dark mode|copy|pull request|\\bPR\\b", "owner": "Rohan", "dueDate": "2026-12-09"},
+    {"id": "act-ticket", "type": "action", "desc": "Sneha: Linear ticket with the logs for Kabir", "task": "ticket", "owner": "Sneha"},
+    {"id": "act-bug", "type": "action", "desc": "Kabir: empty timeout bug, by Thursday", "task": "timeout|bug|leav|silen", "owner": "Kabir", "dueDate": "2026-12-10"},
+    {"id": "act-memory", "type": "action", "desc": "Kabir: memory check", "task": "memory|RAM", "owner": "Kabir"},
+    {"id": "act-release-notes", "type": "action", "desc": "Aarav: release notes", "task": "release notes", "owner": "Aarav"},
+    {"id": "dec-release", "type": "decision", "desc": "Release Friday if the bug is fixed, else Monday", "all": ["release", "friday|11", "monday|14"]},
+    {"id": "md-37", "type": "notes_includes", "desc": "37 tests", "pattern": "\\b37\\b|thirty-seven"},
+    {"id": "md-35", "type": "notes_includes", "desc": "Hindi WER 35%", "pattern": "35 ?%|35 percent|thirty-five"}
+  ]
+}

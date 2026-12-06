@@ -9,8 +9,7 @@ Three levels, from strict to loose:
             (sanscript, Devanagari -> ISO 15919), diacritics folded to ASCII, and the inherent
             final "a" dropped (Hindi does not pronounce it: "sistama" -> "sistam"). Hindi words
             now compare letter by letter in one script, but an English word written in
-            Devanagari still differs from its English spelling ("ऑपरेटिंग" -> "oparetingh"? no:
-            "oparetin(g)" against "operating").
+            Devanagari still differs from its English spelling (ऑपरेटिंग against "operating").
   key       translit, then each word cut to a consonant skeleton: vowels and "h" dropped, a few
             sounds merged (v/w, c/k/q, z/j), doubled letters collapsed. "operating" and
             "ऑपरेटिंग" both give "prtng"; "deploy" and "डिप्लॉय" both give "dply". This is
@@ -132,4 +131,9 @@ def contains(hay_keys: List[str], needle: str) -> bool:
     if not nk:
         return False
     n = len(nk)
-    return any(hay_keys[i : i + n] == nk for i in range(len(hay_keys) - n + 1))
+
+    def same(h: str, k: str) -> bool:
+        # "minute" also matches "minutes", "Wednesday" matches "Wednesday's".
+        return h == k or (len(k) >= 3 and h.startswith(k) and len(h) - len(k) <= 2)
+
+    return any(all(same(hay_keys[i + j], nk[j]) for j in range(n)) for i in range(len(hay_keys) - n + 1))

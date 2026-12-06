@@ -1,0 +1,41 @@
+{
+  "meeting": "m3-customer",
+  "date": "2026-12-08",
+  "people": ["Aarav", "Sneha", "Meera"],
+  "facts": [
+    {"id": "forty-trainers", "kind": "number", "owner": "Meera", "desc": "About 40 trainers, 15 to 20 sessions a day on Discord", "at": ["around forty trainers"], "evidence": [["forty", "40"], ["fifteen", "15"], ["Discord"]]},
+    {"id": "no-tamil", "kind": "decline", "owner": "Aarav", "desc": "Tamil is not supported in the pilot", "at": ["Tamil, honestly, no"], "evidence": [["Tamil"]]},
+    {"id": "retention-7", "kind": "number", "owner": "Sneha", "desc": "Audio kept 30 days today, going to 7 days", "at": ["we keep the audio for thirty days"], "evidence": [["thirty", "30"], ["seven", "7"]]},
+    {"id": "india-hard", "kind": "decision", "owner": "Meera", "desc": "Data in India is a hard requirement", "at": ["We need the data in India"], "evidence": [["India"]]},
+    {"id": "mumbai", "kind": "decision", "owner": "Sneha", "desc": "Pilot hosted in the Mumbai region", "at": ["host the pilot in the Mumbai region"], "evidence": [["Mumbai"]]},
+    {"id": "it-review-15", "kind": "due", "owner": "Meera", "desc": "Their IT review is on the 15th", "at": ["Our IT review is on the fifteenth"], "evidence": [["fifteenth", "15th", "15"]]},
+    {"id": "sneha-checklist-11", "kind": "due", "owner": "Sneha", "desc": "Sneha sends the security checklist by Friday 11 December", "at": ["security checklist by Friday"], "evidence": [["checklist"], ["Friday"], ["eleventh", "11th", "11"]]},
+    {"id": "sso-google", "kind": "number", "owner": "Meera", "desc": "IT wants single sign-on with Google Workspace", "at": ["they want single sign on"], "evidence": [["single sign", "SSO", "sign on"], ["Google"]]},
+    {"id": "aside-status", "kind": "decision", "owner": "Sneha", "desc": "Hindi aside: Google half done, Microsoft not by the pilot", "at": ["Google वाला हो जाएगा"], "evidence": [["Google", "गूगल"], ["Microsoft", "माइक्रोसॉफ्ट"]]},
+    {"id": "no-microsoft", "kind": "decline", "owner": "Aarav", "desc": "Google sign-on for the pilot; Microsoft later, not in the pilot", "at": ["we can do Google Workspace sign on"], "evidence": [["Google"], ["Microsoft"]]},
+    {"id": "pilot-5-jan", "kind": "due", "owner": "Meera", "desc": "Pilot starts 5 January for six weeks", "at": ["pilot starts on the fifth of January", "Fifth of January works"], "evidence": [["fifth", "5th", "5"], ["January"]]},
+    {"id": "six-weeks", "kind": "number", "owner": "Meera", "desc": "Pilot runs six weeks", "at": ["runs for six weeks", "Six weeks, forty seats"], "evidence": [["six weeks", "6 weeks"]]},
+    {"id": "v2-22", "kind": "number", "owner": "Aarav", "desc": "Version two releases 22 December", "at": ["releasing version two"], "evidence": [["twenty second", "22nd", "22"]]},
+    {"id": "price-1200", "kind": "number", "owner": "Aarav", "desc": "About 1200 rupees per seat per month, an estimate, not an offer", "at": ["twelve hundred rupees per seat"], "evidence": [["twelve hundred", "1200", "1,200"], ["estimate"]]},
+    {"id": "aarav-proposal-9", "kind": "due", "owner": "Aarav", "desc": "Aarav sends the pilot proposal with final pricing by Wednesday the 9th", "at": ["I will send the pilot proposal"], "evidence": [["proposal"], ["Wednesday"], ["ninth", "9th", "9"]]},
+    {"id": "meera-list-14", "kind": "due", "owner": "Meera", "desc": "Meera sends 40 trainer names with Discord IDs by Monday the 14th", "at": ["Forty names with Discord IDs"], "evidence": [["Discord"], ["Monday"], ["fourteenth", "14th", "14"]]},
+    {"id": "arjun", "kind": "task", "owner": "Meera", "desc": "Meera connects Sneha with Arjun Mehta, the IT lead, by email today", "at": ["That would be Arjun Mehta"], "evidence": [["Arjun"], ["email", "e-mail"]]},
+    {"id": "sneha-call-arjun", "kind": "task", "owner": "Sneha", "desc": "Sneha sets up a call with Arjun this week, maybe Thursday", "at": ["I will set up a call with Arjun"], "evidence": [["Arjun"], ["Thursday"]]},
+    {"id": "sla-995", "kind": "number", "owner": "Aarav", "desc": "No formal SLA for the pilot; target 99.5 percent", "at": ["not giving a formal SLA"], "evidence": [["SLA"], ["ninety nine point five", "99.5"]]}
+  ],
+  "terms": ["Vidyut Learning", "Kakashi", "Discord", "Tamil", "Chennai", "security checklist", "Mumbai", "single sign on", "Google Workspace", "Microsoft", "SSO", "pilot", "proposal", "Arjun Mehta", "SLA", "trainers", "Meera", "uptime"],
+  "notes": [
+    {"id": "kind", "type": "kind", "kind": "customer"},
+    {"id": "act-checklist", "type": "action", "desc": "Sneha: security checklist by Friday 11 December", "task": "security|checklist", "owner": "Sneha", "dueDate": "2026-12-11"},
+    {"id": "act-proposal", "type": "action", "desc": "Aarav: pilot proposal with final pricing by Wednesday 9 December", "task": "proposal|pricing", "owner": "Aarav", "dueDate": "2026-12-09"},
+    {"id": "act-list", "type": "action", "desc": "Meera: trainer list with Discord IDs by Monday 14 December", "task": "trainer|list|discord", "owner": "Meera", "dueDate": "2026-12-14"},
+    {"id": "act-arjun-intro", "type": "action", "desc": "Meera: connect Sneha and Arjun by email", "task": "arjun|email|connect|introduc", "owner": "Meera"},
+    {"id": "act-arjun-call", "type": "action", "desc": "Sneha: call with Arjun about SSO", "task": "arjun|sso|sign", "owner": "Sneha"},
+    {"id": "md-tamil", "type": "notes_includes", "desc": "Tamil not supported", "pattern": "tamil"},
+    {"id": "md-microsoft", "type": "notes_includes", "desc": "Microsoft sign-on not in the pilot", "pattern": "microsoft"},
+    {"id": "md-mumbai", "type": "notes_includes", "desc": "Mumbai region", "pattern": "mumbai"},
+    {"id": "md-estimate", "type": "notes_includes", "desc": "1200 per seat is an estimate", "pattern": "(1,?200|twelve hundred)[^\\n]*(estimate|rough|not an offer|not final)|(estimate|rough|not an offer|not final)[^\\n]*(1,?200|twelve hundred)"},
+    {"id": "md-995", "type": "notes_includes", "desc": "99.5 percent target", "pattern": "99\\.5"},
+    {"id": "md-jan5", "type": "notes_includes", "desc": "Pilot starts 5 January", "pattern": "5(th)? (of )?jan|jan(uary)? 5|2027-01-05"}
+  ]
+}

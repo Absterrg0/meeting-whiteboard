@@ -1,0 +1,193 @@
+"""
+Part 2 grading, all in code: how much of a fabricated call's answer key (keys/<id>.json) survives
+in a transcript, and in the notes written from it.
+
+  python -I grade.py transcript --key keys/m1-standup.json --ref calls/m1-standup/lines.jsonl --hyp runs/today/m1-standup/final.jsonl
+  python -I grade.py notes --key keys/m1-standup.json --summary notes/today/m1-standup/summary.json [--markdown notes.md]
+  python -I grade.py check-keys          (every "at" snippet names exactly one script line)
+
+Transcript facts. Each fact lists the script lines that state it ("at": a snippet of each line)
+and the words that carry it ("evidence": groups; every group needs one of its alternatives). A
+fact is kept when, for at least one of its lines, the transcript text of the same speaker around
+that line's time (1.5 s either side) has every group. Words match in either script through the
+consonant skeleton in score.py, so "Wednesday", "वेडनेसडे" and "wednesday's" all count.
+
+Key terms. Every occurrence of a term in the script is checked the same way, against the
+transcript around the line it was said in. The score is the share of occurrences kept.
+
+Notes. The answer key's "notes" checks, against the summary.json the notes call wrote:
+  kind          the notes were written as this kind of call
+  action        an action item whose task matches `task` (regex), with this owner, and dueDate
+  declined      a declined task by `by` matching `task`
+  decision      a decision whose text matches every regex in `all`
+  no_decision   no decision matches every regex in `all` unless it also matches `unless`
+  no_action     no action item matches `task`
+  notes_includes  a regex over the notes (summary.json as text, plus the markdown if given)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Dict, List
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import score  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+PAD = 1.5
+
+
+def load_jsonl(p) -> List[dict]:
+    return [json.loads(l) for l in open(p, encoding="utf-8") if l.strip()]
+
+
+def script_lines(meeting: str) -> List[dict]:
+    """The script's dialogue lines, in order (speaker, text), as make_audio.py reads them."""
+    import make_audio
+
+    _meta, _people, lines = make_audio.parse(HERE / "meetings" / f"{meeting}.txt")
+    return [{"speaker": l.speaker, "text": l.text} for l in lines]
+
+
+def find(lines: List[dict], snippet: str) -> List[int]:
+    return [i for i, l in enumerate(lines) if snippet in l["text"]]
+
+
+def hyp_lines(path) -> List[dict]:
+    out = []
+    for l in load_jsonl(path):
+        start = l.get("t", l.get("start"))
+        end = l.get("end", start)
+        out.append({"speaker": l.get("name") or l.get("speaker"), "start": float(start), "end": float(end), "text": l.get("text") or ""})
+    return out
+
+
+def window_keys(hyp: List[dict], ref: dict) -> List[str]:
+    text = " ".join(h["text"] for h in hyp if h["speaker"] == ref["speaker"] and h["start"] <= ref["end"] + PAD and h["end"] >= ref["start"] - PAD)
+    return score.key(text).split()
+
+
+def has(keys: List[str], alts: List[str]) -> bool:
+    return any(score.contains(keys, a) for a in alts)
+
+
+def grade_transcript(key: dict, ref: List[dict], hyp: List[dict]) -> dict:
+    facts = []
+    for f in key["facts"]:
+        kept = False
+        for snip in f["at"]:
+            for i in find(ref, snip):
+                keys = window_keys(hyp, ref[i])
+                if all(has(keys, g) for g in f["evidence"]):
+                    kept = True
+        facts.append({"id": f["id"], "kind": f["kind"], "kept": kept})
+    terms = {}
+    for t in key["terms"]:
+        occ = [i for i, r in enumerate(ref) if t.lower() in r["text"].lower()]
+        terms[t] = {"said": len(occ), "kept": sum(1 for i in occ if score.contains(window_keys(hyp, ref[i]), t))}
+    said = sum(v["said"] for v in terms.values())
+    kept = sum(v["kept"] for v in terms.values())
+    by_kind: Dict[str, List[int]] = {}
+    for f in facts:
+        by_kind.setdefault(f["kind"], [0, 0])
+        by_kind[f["kind"]][0] += f["kept"]
+        by_kind[f["kind"]][1] += 1
+    # Whole-call error rates, each speaker's text in time order.
+    spk = sorted({r["speaker"] for r in ref})
+    rtext = [" ".join(r["text"] for r in ref if r["speaker"] == s) for s in spk]
+    htext = [" ".join(h["text"] for h in sorted(hyp, key=lambda h: h["start"]) if h["speaker"] == s) for s in spk]
+    return {
+        "facts_kept": sum(f["kept"] for f in facts),
+        "facts": len(facts),
+        "by_kind": by_kind,
+        "terms_kept": kept,
+        "terms_said": said,
+        "wer": round(score.wer([score.basic(x) for x in rtext], [score.basic(x) for x in htext]), 4),
+        "wer_translit": round(score.wer([score.translit(x) for x in rtext], [score.translit(x) for x in htext]), 4),
+        "wer_key": round(score.wer([score.key(x) for x in rtext], [score.key(x) for x in htext]), 4),
+        "lost": [f["id"] for f in facts if not f["kept"]],
+        "terms": terms,
+    }
+
+
+def grade_notes(key: dict, summary: dict, markdown: str = "") -> dict:
+    text = (json.dumps(summary, ensure_ascii=False) + "\n" + markdown).lower()
+    acts = summary.get("actionItems") or []
+    decs = [d.get("text", "") for d in summary.get("decisionDetails") or []] or list(summary.get("decisions") or [])
+    rx = lambda p, s: re.search(p, s or "", re.I) is not None  # noqa: E731
+    out = []
+    for c in key["notes"]:
+        t = c["type"]
+        if t == "kind":
+            ok = summary.get("kind") == c["kind"]
+        elif t == "action":
+            ok = any(
+                rx(c["task"], a.get("task"))
+                and ("owner" not in c or (a.get("owner") or "").lower() == (c["owner"] or "").lower())
+                and ("dueDate" not in c or a.get("dueDate") == c["dueDate"])
+                for a in acts
+            )
+        elif t == "declined":
+            ok = any(rx(c["task"], d.get("task")) and (d.get("by") or "").lower() == c["by"].lower() for d in summary.get("declined") or [])
+        elif t == "decision":
+            ok = any(all(rx(p, d) for p in c["all"]) for d in decs)
+        elif t == "no_decision":
+            ok = not any(all(rx(p, d) for p in c["all"]) and not rx(c.get("unless", "$^"), d) for d in decs)
+        elif t == "no_action":
+            ok = not any(rx(c["task"], a.get("task")) for a in acts)
+        elif t in ("notes_includes", "notes_excludes"):
+            ok = rx(c["pattern"], text) == (t == "notes_includes")
+        else:
+            raise ValueError(f"unknown check type {t}")
+        out.append({"id": c["id"], "ok": ok})
+    return {"passed": sum(o["ok"] for o in out), "checks": len(out), "failed": [o["id"] for o in out if not o["ok"]]}
+
+
+def check_keys() -> None:
+    bad = 0
+    for kp in sorted((HERE / "keys").glob("*.json")):
+        key = json.loads(kp.read_text(encoding="utf-8"))
+        lines = script_lines(key["meeting"])
+        for f in key["facts"]:
+            for s in f["at"]:
+                n = len(find(lines, s))
+                if n != 1:
+                    bad += 1
+                    print(f"{kp.name} {f['id']}: '{s}' matches {n} lines")
+        for t in key["terms"]:
+            if not any(t.lower() in l["text"].lower() for l in lines):
+                bad += 1
+                print(f"{kp.name}: term '{t}' is never said")
+        print(f"{kp.name}: {len(key['facts'])} facts, {len(key['terms'])} terms, {len(key['notes'])} notes checks, {len(lines)} lines")
+    sys.exit(1 if bad else 0)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    t = sub.add_parser("transcript")
+    t.add_argument("--key", required=True)
+    t.add_argument("--ref", required=True)
+    t.add_argument("--hyp", required=True)
+    n = sub.add_parser("notes")
+    n.add_argument("--key", required=True)
+    n.add_argument("--summary", required=True)
+    n.add_argument("--markdown", default=None)
+    sub.add_parser("check-keys")
+    a = ap.parse_args()
+    if a.cmd == "check-keys":
+        return check_keys()
+    key = json.loads(Path(a.key).read_text(encoding="utf-8"))
+    if a.cmd == "transcript":
+        print(json.dumps(grade_transcript(key, load_jsonl(a.ref), hyp_lines(a.hyp)), ensure_ascii=False))
+    else:
+        md = Path(a.markdown).read_text(encoding="utf-8") if a.markdown else ""
+        print(json.dumps(grade_notes(key, json.loads(Path(a.summary).read_text(encoding="utf-8")), md), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
