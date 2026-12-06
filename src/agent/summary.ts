@@ -10,6 +10,8 @@
  *    committed when they took the task on in their own words (ownerTookItOn): the cited line is
  *    theirs, or they said an acceptance next to it or one about the same task elsewhere;
  *  - a due date must have been said, and is resolved to a calendar date when the words name one day;
+ *  - a decision whose text or quote says it holds "for now", "not yet" or is to be revisited is
+ *    tentative, whatever status the model gave it;
  *  - a task someone turned down is listed as declined, by whom; an "action item" whose cited line
  *    is a refusal by its owner, or by anyone when it has no owner, is moved there.
  *
@@ -168,7 +170,7 @@ Decide what kind of call it was and shape the key points for it:
 - A decision is a choice the people in the call made or agreed to. How something works today is a key point, not a decision. An idea nobody picked up is not a decision. An example or a joke is not a proposal.
 - text: the decision as it stood at the end of the call. When it changed during the call, give only the final version.
 - reason: why, as given in the call. null if nobody gave a reason.
-- status: "tentative" when it was agreed for now, pending something, or to revisit. Otherwise "firm".
+- status: "tentative" when it was agreed for now, not yet, pending something, or to revisit ("keep reads on the primary for now", "do not add it yet"). Otherwise "firm".
 - rejected: the options that were considered and turned down, or decided and later replaced, each with its reason in a few words. Empty if there were none.
 
 ## Action items
@@ -189,6 +191,7 @@ What was asked and not answered, or explicitly left undecided. Not a question th
 ## Key points
 - Short headings (1 to 5 words), in the order they came up. 1 to 6 points each, one sentence per point.
 - They carry the context around the decisions and action items. Do not repeat those word for word.
+- Say what became of a proposal: accepted (and for what, such as "for the pilot"), turned down, replaced, or left open. Once a change was accepted, do not call it a proposal.
 - The message says how long the call was and how many topics fit it.
 
 ## TL;DR
@@ -285,6 +288,13 @@ function stems(text: string, skip: Set<string>): Set<string> {
       .map((w) => w.slice(0, 5)),
   );
 }
+/**
+ * Words that make a decision itself provisional: "keep reads on primary for now", "do not add it yet".
+ * Not "temporary" or "pending", which more often describe a thing ("the temporary bundle-diff service", "pending jobs").
+ */
+const HEDGE = /\b(for now|for the time being|not yet|revisit|tentative(ly)?|provisionally|temporarily|until further notice|abhi ke liye|filhaal)\b|\b(not|n't|no)\b[^.;!?]{0,60}\byet\b|फ़िलहाल|फिलहाल|अभी के लिए|अभी नहीं/i;
+const hedged = (text: string | null | undefined) => !!text && HEDGE.test(flat(text));
+
 const shared = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length;
 
 /** How close a line has to be to the cited line to count as part of the same exchange. */
@@ -339,7 +349,12 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
 
   const decisionDetails: DecisionDetail[] = draft.decisions
     .filter((d) => d.text.trim())
-    .map((d) => ({ text: d.text.trim(), reason: d.reason?.trim() || null, status: d.status, rejected: clean(d.rejected), evidence: evidenceFor(d.evidence).evidence }));
+    .map((d) => {
+      const evidence = evidenceFor(d.evidence).evidence;
+      // The model sometimes calls a "for now" decision firm; the words it wrote or quoted say otherwise.
+      const status = d.status === "tentative" || hedged(d.text) || hedged(evidence?.quote) ? "tentative" : "firm";
+      return { text: d.text.trim(), reason: d.reason?.trim() || null, status, rejected: clean(d.rejected), evidence };
+    });
 
   const declined: DeclinedTask[] = [];
   const addDeclined = (d: DeclinedTask) => {

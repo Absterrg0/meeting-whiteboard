@@ -126,3 +126,47 @@ describe("a task someone declined is shown as declined, and is not a task to do"
     }
   });
 });
+
+describe('a decision made "for now" or "not yet" is tentative, whatever the model called it', () => {
+  it("long-60: Redis at 00:43:00 \"do not add it yet\"; adv-interleaved: reads on the primary \"for now\" at 00:07:16", async () => {
+    const dec = (text: string, status: "firm" | "tentative", e: { ts: string; quote: string }) => ({ text, reason: null, status, rejected: [], evidence: e });
+    const long60 = await notes(
+      "long-60",
+      draft({
+        decisions: [
+          dec("Do not add Redis for current readings.", "firm", ev("00:43:00", "Redis has not helped in the test, so do not add it yet.")),
+          dec("Drop Kafka and the consumer; the ingest API writes to TimescaleDB through a durable local batch writer.", "firm", ev("00:52:00", "Reverse the accepted Kafka choice; the ingest API writes to TimescaleDB")),
+        ],
+      }),
+    );
+    expect(long60.summary.decisionDetails.map((d) => d.status)).toEqual(["tentative", "firm"]);
+    // The version 1 strings are unchanged.
+    expect(long60.summary.decisions[0]).toBe("Do not add Redis for current readings.");
+    expect(long60.markdown).toContain("- Do not add Redis for current readings. (tentative) `00:43:00`");
+
+    const interleaved = await notes(
+      "adv-interleaved",
+      draft({
+        decisions: [
+          dec("Keep export reads on the primary database for now.", "firm", ev("00:07:16", "Keep reads on primary for now; no replica decision.")),
+          dec("Use a separate schema per organization for v1, with migration tooling.", "firm", ev("00:10:42", "Choose schema per org for v1, with migration tooling.")),
+        ],
+      }),
+    );
+    expect(interleaved.summary.decisionDetails.map((d) => d.status)).toEqual(["tentative", "firm"]);
+
+    // "temporary" describes the service, not the decision: it stays firm.
+    const long120 = await notes(
+      "long-120",
+      draft({ decisions: [dec("Drop the temporary bundle-diff service.", "firm", ev("01:55:00", "The temporary bundle-diff service is no longer needed"))] }),
+    );
+    expect(long120.summary.decisionDetails.map((d) => d.status)).toEqual(["firm"]);
+  });
+
+  it("the prompt asks for it, and for an accepted proposal to be called accepted", async () => {
+    const { summaryRequest } = await import("../src/agent/summary.js");
+    const { system } = summaryRequest({ model: "anthropic/claude-sonnet-5-5", effort: "medium" }, { title: "t", transcript: transcript("long-60"), state: null });
+    expect(system).toContain('("keep reads on the primary for now", "do not add it yet")');
+    expect(system).toContain("Once a change was accepted, do not call it a proposal.");
+  });
+});
