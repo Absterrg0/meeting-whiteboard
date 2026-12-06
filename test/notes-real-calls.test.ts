@@ -1,16 +1,17 @@
 /**
  * The notes code on the repo's real eval transcripts, with a fake model that returns the draft
- * the paid check's model wrote (out/notes-first-measurement.md). What the page and Kurama see
- * must come from the transcript, not from which line the model happened to quote. No network.
+ * the paid checks' model wrote (out/notes-first-measurement.md, out/notes-first-measurement-2.md).
+ * Whether someone took a task on or turned it down is the model's call; code checks the quote and
+ * who said it, and never takes a commitment away. No network.
  */
-import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 import { setModelFactory } from "../src/agent/llm.js";
 import { Summarizer, type SummaryDraft, type SummaryResult } from "../src/agent/summary.js";
-import { parseTranscript } from "../src/ingest/transcript.js";
+import { loadCases } from "../src/eval-notes.js";
 
-const transcript = (name: string) => parseTranscript(readFileSync(new URL(`../transcripts/${name}.jsonl`, import.meta.url), "utf8"));
+const transcript = (name: string) => loadCases(resolve(import.meta.dirname, ".."), [name])[0]!.transcript;
 const ev = (ts: string, quote: string) => ({ ts, quote });
 const item = (task: string, owner: string | null, due: string | null, evidence: { ts: string; quote: string }) => ({ task, owner, due, dueSaid: due, evidence });
 const draft = (d: Partial<SummaryDraft>): SummaryDraft => ({ kind: "design", topics: [], decisions: [], actionItems: [], declined: [], openQuestions: [], tldr: "t", ...d });
@@ -31,60 +32,58 @@ async function notes(name: string, d: SummaryDraft): Promise<SummaryResult> {
 
 afterEach(() => setModelFactory(null));
 
-describe("an owner who took the task on is confirmed, whichever line the model cites", () => {
-  it("adv-interleaved: Sana offers at 00:14:40, the model cites Eli at 00:14:50", async () => {
+describe("an owner is confirmed when the line the model cites is the owner's own", () => {
+  it("adv-interleaved: Sana's offer at 00:14:40 confirms her; Eli's hand-over at 00:14:50 alone does not", async () => {
     const r = await notes(
       "adv-interleaved",
       draft({
         actionItems: [
-          item("Run the export load test (benchmark) to tune worker concurrency.", "Sana", "next Tuesday", ev("00:14:50", "Sana owns export load test next Tuesday")),
+          // What the model wrote in both runs at today's prompt.
+          item("Run the export load test (benchmark) to tune worker concurrency.", "Sana", "next Tuesday", ev("00:14:40", "I can do benchmark instead")),
+          // What it wrote at the first check's prompt: the hand-over, said by Eli.
+          item("Run the export load test.", "Sana", "next Tuesday", ev("00:14:50", "Sana owns export load test next Tuesday")),
           item("Complete the migration review.", "Eli", "Friday", ev("00:14:50", "I own migration review Friday.")),
-          // Nobody took it: Victor's only line about it is a refusal.
+          // Nobody took it; the cited line is Eli's.
           item("Add queue fairness instrumentation.", "Victor", null, ev("00:15:17", "No action assigned for that now.")),
         ],
       }),
     );
     expect(r.summary.actionItems.map((a) => [a.owner, a.committed, a.evidence?.speaker])).toEqual([
-      ["Sana", true, "Eli"],
+      ["Sana", true, "Sana"],
+      ["Sana", false, "Eli"],
       ["Eli", true, "Eli"],
       ["Victor", false, "Eli"],
     ]);
-    expect(r.markdown).toContain("- [ ] **Sana**: Run the export load test");
-    expect(r.markdown).not.toContain("**Sana** (assigned, not confirmed)");
+    expect(r.markdown).toContain("- [ ] **Sana**: Run the export load test (benchmark)");
+    expect(r.markdown).toContain("- [ ] **Sana** (assigned, not confirmed): Run the export load test. (due next Tuesday) `00:14:50`");
   });
 
-  it("adv-asr-messy: Ivo commits at 00:16:02, the model cites Mara at 00:24:02, eight minutes later", async () => {
-    const r = await notes(
+  it("adv-asr-messy and adv-flipflop: a short yes is the owner's own line; a task given and never answered is not confirmed", async () => {
+    const messy = await notes(
       "adv-asr-messy",
       draft({
         actionItems: [
-          item("Follow up with security to confirm key rotation for encrypted storage on the bridges.", "Ivo", "Friday", ev("00:24:02", "Ivo owns follow-up by Friday.")),
-          // Mara gives it at 00:15:26; Pavel answers "yep next Tuesday" two lines later.
-          item("Validate duplicate and out-of-order replay against the Kafka consumer.", "Pavel", "next Tuesday", ev("00:15:26", "Pavel validate duplicate and out-of-order replay against Kafka consumer")),
+          item("Follow up with security to confirm key rotation for encrypted storage on the bridges.", "Ivo", "Friday", ev("00:16:02", "I will check bridge disk encryption by Friday")),
+          item("Validate duplicate and out-of-order replay against the Kafka consumer.", "Pavel", "next Tuesday", ev("00:15:41", "yep next Tuesday")),
         ],
       }),
     );
-    expect(r.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
+    expect(messy.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
       ["Ivo", true],
       ["Pavel", true],
     ]);
-  });
-
-  it("adv-flipflop: a yes about nothing else counts; a yes to something else, or a no, does not", async () => {
-    const r = await notes(
+    const flip = await notes(
       "adv-flipflop",
       draft({
         actionItems: [
-          // Lena asks Omar at 00:13:38. Omar's nearby lines are "I will check attestations Thursday" (another task) and a refusal.
+          // Lena asks Omar at 00:13:38 and he never says yes.
           item("Write the cache invalidation note.", "Omar", "Friday", ev("00:13:38", "Omar, write cache invalidation?")),
-          // Lena's own line.
           item("Write the cache invalidation note.", "Lena", "Friday", ev("00:13:53", "I will own invalidation note by Friday.")),
-          // Omar asks at 00:13:14; Priya answers the next line with a yes that names no other task.
-          item("Benchmark object fetch latency.", "Priya", "next Monday", ev("00:13:14", "Priya, benchmark object fetch latency?")),
+          item("Benchmark object fetch latency.", "Priya", "next Monday", ev("00:13:29", "I can do it by next Monday.")),
         ],
       }),
     );
-    expect(r.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
+    expect(flip.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
       ["Omar", false],
       ["Lena", true],
       ["Priya", true],
@@ -92,41 +91,136 @@ describe("an owner who took the task on is confirmed, whichever line the model c
   });
 });
 
-describe("a task someone declined is shown as declined, and is not a task to do", () => {
-  it("adv-flipflop: Omar turns the invalidation note down at 00:13:44 and Lena takes it", async () => {
+describe("a commitment is never taken away, and a decline is shown only when it was said by the person", () => {
+  it("notes-customer-call: Dov's two commitments that also hedge stay his action items (runs A and B)", async () => {
+    const r = await notes(
+      "notes-customer-call",
+      draft({
+        kind: "customer",
+        actionItems: [
+          // 00:01:30, after "I don't want to promise a date on the call".
+          item("Send a timeline for the per-depot CSV export", "Dov", "next Wednesday", ev("00:01:30", "I'll send you a timeline by next Wednesday.")),
+          // 00:02:36, ending "I don't want to guess".
+          item("Check whether backups and the log archive are stored in the EU", "Dov", null, ev("00:02:36", "I need to check that, I don't want to guess.")),
+        ],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.task, a.owner, a.committed, a.evidence?.ts])).toEqual([
+      ["Send a timeline for the per-depot CSV export", "Dov", true, "00:01:30"],
+      ["Check whether backups and the log archive are stored in the EU", "Dov", true, "00:02:36"],
+    ]);
+    expect(r.summary.declined).toEqual([]);
+    expect(r.markdown).not.toContain("declined");
+  });
+
+  it("unseen-meeting: Celeste takes the capacity plan and turns down the failure-code mapping in one line (00:11:37)", async () => {
+    const r = await notes(
+      "unseen-meeting",
+      draft({
+        actionItems: [item("Bring the pilot capacity plan with GPU cost data from finance", "Celeste", "Friday", ev("00:11:37", "I'll take the pilot capacity plan."))],
+        declined: [{ task: "Own the encoder's failure-code mapping", by: "Celeste", evidence: ev("00:11:37", "I can't own the encoder's failure-code mapping, though") }],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.owner, a.committed, a.due])).toEqual([["Celeste", true, "Friday"]]);
+    expect(r.summary.declined.map((d) => [d.by, d.task, d.evidence?.ts])).toEqual([["Celeste", "Own the encoder's failure-code mapping", "00:11:37"]]);
+  });
+
+  it("adv-flipflop: Omar's refusal at 00:13:44 is declined and Lena owns the note; a decline nobody in the call said becomes a task", async () => {
     const r = await notes(
       "adv-flipflop",
       draft({
         actionItems: [item("Write the cache invalidation note.", "Lena", "Friday", ev("00:13:53", "I will own invalidation note by Friday."))],
         declined: [
           { task: "Write the cache invalidation note.", by: "Omar", evidence: ev("00:13:44", "No, I cannot take another action this week.") },
-          // Nobody by that name was in the call or named in it.
+          // Nobody by that name was in the call or named in it, and the line is Omar's.
           { task: "Order lunch.", by: "Yusra", evidence: ev("00:13:44", "No, I cannot take another action this week.") },
+          // Lena's words, not Priya's: not shown as Priya's refusal.
+          { task: "Review the note.", by: "Priya", evidence: ev("00:13:53", "I will own invalidation note by Friday.") },
         ],
       }),
     );
-    expect(r.summary.actionItems.map((a) => [a.task, a.owner, a.committed])).toEqual([["Write the cache invalidation note.", "Lena", true]]);
     expect(r.summary.declined).toEqual([{ task: "Write the cache invalidation note.", by: "Omar", evidence: { ts: "00:13:44", speaker: "Omar", quote: "No, I cannot take another action this week." } }]);
+    expect(r.summary.actionItems.map((a) => [a.task, a.owner, a.committed])).toEqual([
+      ["Write the cache invalidation note.", "Lena", true],
+      ["Order lunch.", null, false],
+      ["Review the note.", "Priya", false],
+    ]);
     expect(r.markdown).toContain("## Declined\n\n- **Omar** declined: Write the cache invalidation note. `00:13:44`");
   });
 
-  it("adv-interleaved: an 'action item' that cites Victor's refusal at 00:15:09 is moved to declined", async () => {
+  it("adv-interleaved: Victor's refusal at 00:15:09 is declined when the model says so; an action item on it is never removed", async () => {
     const refusal = ev("00:15:09", "I will not take queue fairness instrumentation this sprint.");
-    for (const owner of [null, "Victor"]) {
-      const r = await notes(
-        "adv-interleaved",
-        draft({
-          actionItems: [
-            item("Add instrumentation for queue fairness across organizations.", owner, null, refusal),
-            item("Document the restore runbook.", "Victor", "Friday", ev("00:14:12", "I will document restore runbook by Friday.")),
-          ],
-        }),
-      );
-      expect(r.summary.actionItems.map((a) => a.task)).toEqual(["Document the restore runbook."]);
-      expect(r.summary.declined).toMatchObject([{ task: "Add instrumentation for queue fairness across organizations.", by: "Victor", evidence: { ts: "00:15:09", speaker: "Victor" } }]);
-      expect(r.markdown).toContain("- **Victor** declined: Add instrumentation for queue fairness across organizations. `00:15:09`");
-      expect(r.markdown).not.toMatch(/- \[ \] .*instrumentation/);
-    }
+    const declinedByVictor = { task: "Queue fairness instrumentation this sprint", by: "Victor", evidence: refusal };
+    // Today's prompt: the model lists the refusal and makes no task of it.
+    const today = await notes("adv-interleaved", draft({ declined: [declinedByVictor] }));
+    expect(today.summary.declined).toMatchObject([{ by: "Victor", evidence: { ts: "00:15:09", speaker: "Victor" } }]);
+    expect(today.summary.actionItems).toEqual([]);
+    // The first check's prompt had no declined list: the model wrote a task with no owner. It stays one.
+    const old = await notes("adv-interleaved", draft({ actionItems: [item("Add instrumentation for queue fairness across organizations.", null, null, refusal)] }));
+    expect(old.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([[null, false]]);
+    expect(old.summary.declined).toEqual([]);
+    // The model contradicts itself on the same words: the task stays, not confirmed, and nobody is shown as declining.
+    const both = await notes("adv-interleaved", draft({ actionItems: [item("Add queue fairness instrumentation.", "Victor", null, refusal)], declined: [declinedByVictor] }));
+    expect(both.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([["Victor", false]]);
+    expect(both.summary.declined).toEqual([]);
+  });
+});
+
+/**
+ * The team's calls mix Hindi and English. Names are made up. A word list cannot tell "koi tension
+ * nahi" from a refusal; who said the cited line it can be told for certain.
+ */
+describe("Hindi and English mixed", () => {
+  const at = (t: number) => new Date(t * 1000).toISOString().slice(11, 19);
+  const said = (t: number, speaker: string, text: string) => ({ t, ts: at(t), speaker, text });
+  const CALL = [
+    said(10, "Meher", "Ishaan, vendor list ka kya status hai? Kisi ko ye lena padega."),
+    said(25, "Ishaan", "Main abhi promise nahi kar sakta, lekin vendor list Wednesday tak bhej dunga."),
+    said(40, "Meher", "Theek hai. Aur billing migration, Kabir?"),
+    said(52, "Kabir", "Sorry yaar, I can try next sprint, abhi mere se ye migration nahi hoga."),
+    said(65, "Meher", "Okay, billing migration main le leti hoon, Friday tak."),
+    said(80, "Tara", "Haan main kar dungi, koi tension nahi, Friday tak login fix ka PR ready."),
+    said(95, "Ishaan", "मैं deadline miss नहीं होने दूँगा, migration script कल तक ready कर दूँगा।"),
+  ];
+  const run = async (d: Partial<SummaryDraft>) => {
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => ({
+        content: [{ type: "text", text: JSON.stringify(draft({ kind: "planning", ...d })) }],
+        finishReason: { unified: "stop", raw: "end_turn" },
+        usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+        warnings: [],
+      }),
+    });
+    setModelFactory(() => model);
+    return (await new Summarizer({ model: "anthropic/claude-sonnet-5-5", effort: "medium" }).run({ title: "Hinglish planning", transcript: CALL, state: null, date: "2026-11-17" })).summary;
+  };
+
+  it("an acceptance, one with a hedge, and one with a negation in Devanagari stay confirmed tasks", async () => {
+    const s = await run({
+      actionItems: [
+        item("Send the vendor list", "Ishaan", "Wednesday", ev("00:00:25", "lekin vendor list Wednesday tak bhej dunga")),
+        item("Have the login fix PR ready", "Tara", "Friday", ev("00:01:20", "Haan main kar dungi, koi tension nahi")),
+        { ...item("Have the migration script ready", "Ishaan", "tomorrow", ev("00:01:35", "migration script कल तक ready कर दूँगा")), dueSaid: "कल तक" },
+      ],
+    });
+    expect(s.actionItems.map((a) => [a.owner, a.committed, a.dueDate])).toEqual([
+      ["Ishaan", true, "2026-11-18"],
+      ["Tara", true, "2026-11-20"],
+      ["Ishaan", true, "2026-11-18"],
+    ]);
+    expect(s.declined).toEqual([]);
+  });
+
+  it("a refusal is declined when the model says so, and is never read as a yes", async () => {
+    const refused = await run({
+      actionItems: [item("Do the billing migration", "Meher", "Friday", ev("00:01:05", "billing migration main le leti hoon"))],
+      declined: [{ task: "Do the billing migration", by: "Kabir", evidence: ev("00:00:52", "abhi mere se ye migration nahi hoga") }],
+    });
+    expect(refused.declined.map((d) => [d.by, d.evidence?.speaker])).toEqual([["Kabir", "Kabir"]]);
+    expect(refused.actionItems.map((a) => [a.owner, a.committed])).toEqual([["Meher", true]]);
+    // A model that gave the task to Kabir from Meher's ask: "I can try" and "migration" in his refusal do not confirm him.
+    const asked = await run({ actionItems: [item("Do the billing migration", "Kabir", null, ev("00:00:40", "Aur billing migration, Kabir?"))] });
+    expect(asked.actionItems.map((a) => [a.owner, a.committed])).toEqual([["Kabir", false]]);
   });
 });
 

@@ -153,7 +153,7 @@ Status values: `joining`, `recording`, `finalizing`, `done`, `failed`.
 | `kind` | `design`, `standup`, `customer`, `planning` or `general` | What sort of call the notes were written as. |
 | `decisionDetails` | `[{text, reason, status, rejected, evidence}]` | The decisions again in the same order. `reason` string or null, `status` `firm` or `tentative`, `rejected` the options that lost. |
 | `actionItems[].dueDate` | `YYYY-MM-DD` or null | `due` resolved from the day of the call in `TEAM_TIMEZONE`, when the words name one day. |
-| `actionItems[].committed` | boolean | True when the owner took the task on in their own words. False when someone else gave it to them and they never said yes. |
+| `actionItems[].committed` | boolean | True when the line cited for the task is the owner's own (the model is asked to cite where the owner takes it on). False when someone else gave it to them and they never said yes, or when that is not certain. |
 | `declined` | `[{task, by, evidence}]` | Tasks someone turned down, and who. Not tasks to do; someone else may own the same task in `actionItems`. Absent before this field was added. |
 | `actionItems[].ownerId` | string or null | The owner's Discord user id, when the owner is exactly one speaker of the call. |
 | `evidence` | `{ts, speaker, quote}` or null | On each decision detail and action item: the transcript line behind it. The quote is looked up in the transcript in code. Null means it was not found there; the page marks the item. |

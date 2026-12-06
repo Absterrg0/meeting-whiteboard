@@ -6,14 +6,21 @@
  *  - every decision and action item cites a transcript line by timestamp and quote, and the quote
  *    is looked up with the same matcher the live scribe's operations go through (core/grounding);
  *    an item whose quote is not found stays in the notes, marked as unverified (evidence: null);
- *  - an action item's owner must be a speaker or a name said in the call, and counts as having
- *    committed when they took the task on in their own words (ownerTookItOn): the cited line is
- *    theirs, or they said an acceptance next to it or one about the same task elsewhere;
+ *  - an action item's owner must be a speaker or a name said in the call;
  *  - a due date must have been said, and is resolved to a calendar date when the words name one day;
  *  - a decision whose text or quote says it holds "for now", "not yet" or is to be revisited is
- *    tentative, whatever status the model gave it;
- *  - a task someone turned down is listed as declined, by whom; an "action item" whose cited line
- *    is a refusal by its owner, or by anyone when it has no owner, is moved there.
+ *    tentative, whatever status the model gave it.
+ *
+ * Whether someone took a task on or turned it down is the model's judgment: it reads the whole
+ * call, in whatever language it was held. Code does not second-guess it with word lists; it checks
+ * the facts behind it, which hold in any language: the quote is in the transcript, and who spoke
+ * the line it is in (each speaker is a separate Discord user). When the facts do not back the
+ * judgment, the item falls to the safe side, a task that is not confirmed:
+ *  - an owner is confirmed (committed) when the cited line, the one the model is told to pick
+ *    where the owner takes the task on, is found and is the owner's own;
+ *  - a declined task is shown as declined when the quote is found in a line of the person who
+ *    declined, and the model did not also make them the owner of a task on the same words;
+ *    otherwise it is an action item of theirs, not confirmed. An action item is never removed.
  *
  * The stored summary (summary.json) is version 2. The fields of version 1 keep their names and
  * types, because readers parse them by name: tldr, topics, decisions (strings), actionItems
@@ -21,7 +28,7 @@
  */
 import { generateText, Output } from "ai";
 import { z } from "zod";
-import { ground } from "../core/grounding.js";
+import { ground, normalize } from "../core/grounding.js";
 import { coverageNote, kindLabel, UNCONFIRMED, UNVERIFIED } from "../core/notesLabels.js";
 import { toMarkdown } from "../core/render.js";
 import type { DocState, Utterance } from "../core/types.js";
@@ -267,27 +274,8 @@ const norm = (s: string) =>
 /** "Tamsin" for the speaker "Tamsin Hale", and the other way round (both normalized). */
 const sameName = (a: string, b: string) => a === b || a.split(" ").includes(b) || b.split(" ").includes(a);
 
-/** A line where the speaker takes something on: "I'll do it", "I can do benchmark instead", "yep next Tuesday", "मैं कर दूँगी". */
-const ACCEPTS = /\b(i'?ll|i will|i can|i own|i'?ve got|i take|will do|on it|mine|yes|yep|yeah|sure|okay|ok|fine|haan|theek hai|thik hai|karunga|karungi|kar dunga|kar dungi|kar lunga|kar lungi)\b|हाँ|हां|ठीक है|करूँगा|करूँगी|करूंगा|करूंगी|दूँगा|दूँगी|दूंगा|दूंगी|लूँगा|लूँगी/i;
-/** A line where the speaker turns something down: "I will not take ...", "No, I cannot take another action". */
-const DECLINES = /\b(i|i'm|i am|me)\b[^.;!?]{0,40}\b(not|cannot|can't|won't|unable|don't)\b|\b(main|mai|mujhse)\b[^.;!?]{0,40}\b(nahi|nahin|nahi hoga)\b|(मैं|मुझसे)[^।.;!?]{0,40}नहीं/i;
 const flat = (text: string) => text.replace(/[’‘]/g, "'");
-const acceptsTask = (text: string) => ACCEPTS.test(flat(text)) && !declinesTask(text);
-const declinesTask = (text: string) => DECLINES.test(flat(text));
 
-/** Words that say nothing about which task a line is about. */
-const FILLER = new Set(
-  "about after also before could does done from have here into just like need next okay owns should take takes task than that their them then there they this today tomorrow week what when which will with would yeah your monday tuesday wednesday thursday friday saturday sunday month".split(" "),
-);
-/** Content words of a text, cut to five letters so "encrypted" meets "encryption" and "bridges" meets "bridge". */
-function stems(text: string, skip: Set<string>): Set<string> {
-  return new Set(
-    norm(text)
-      .split(" ")
-      .filter((w) => w.length >= 4 && !FILLER.has(w) && !skip.has(w))
-      .map((w) => w.slice(0, 5)),
-  );
-}
 /**
  * Words that make a decision itself provisional: "keep reads on primary for now", "do not add it yet".
  * Not "temporary" or "pending", which more often describe a thing ("the temporary bundle-diff service", "pending jobs").
@@ -295,36 +283,17 @@ function stems(text: string, skip: Set<string>): Set<string> {
 const HEDGE = /\b(for now|for the time being|not yet|revisit|tentative(ly)?|provisionally|temporarily|until further notice|abhi ke liye|filhaal)\b|\b(not|n't|no)\b[^.;!?]{0,60}\byet\b|फ़िलहाल|फिलहाल|अभी के लिए|अभी नहीं/i;
 const hedged = (text: string | null | undefined) => !!text && HEDGE.test(flat(text));
 
-const shared = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length;
-
-/** How close a line has to be to the cited line to count as part of the same exchange. */
-const NEAR_LINES = 3;
-const NEAR_SEC = 90;
-
-/**
- * Whether `owner` took the task on in their own words. Decided from the transcript, not from
- * which line the model happened to quote:
- *  - the cited line is the owner's, and it is not a refusal;
- *  - or the owner said an acceptance within a few lines of the cited line that is about this task
- *    (shares a word with it) or about nothing else ("yep next Tuesday", "I can do it by next Monday");
- *  - or the owner said an acceptance anywhere in the call that shares two content words with the
- *    task and the cited line ("I will check bridge disk encryption by Friday" eight minutes before
- *    "Encryption stays open ... Ivo owns follow-up by Friday").
- */
-function ownerTookItOn(owner: string, task: string, cited: Utterance | null, lines: Utterance[]): boolean {
-  const name = norm(owner);
-  if (!name) return false;
-  const isOwner = (u: Utterance) => sameName(norm(u.speaker), name);
-  if (cited && isOwner(cited)) return !declinesTask(cited.text);
-  const names = new Set(lines.flatMap((u) => norm(u.speaker).split(" ")));
-  const about = stems(`${task} ${cited?.text ?? ""}`, names);
-  return lines.some((u) => {
-    if (!isOwner(u) || !acceptsTask(u.text)) return false;
-    const words = stems(u.text, names);
-    const near = !!cited && Math.abs(u.idx - cited.idx) <= NEAR_LINES && Math.abs(u.t - cited.t) <= NEAR_SEC;
-    if (near && (shared(words, about) >= 1 || words.size === 0)) return true;
-    return shared(words, about) >= 2;
-  });
+/** Whether two quotes found in the same line take in some of the same words; when either cannot be placed exactly, assume they do. */
+function sameWords(a: string, b: string, line: string): boolean {
+  const text = normalize(line);
+  const span = (q: string): [number, number] | null => {
+    const n = normalize(q);
+    const i = n ? text.indexOf(n) : -1;
+    return i < 0 ? null : [i, i + n.length];
+  };
+  const x = span(a);
+  const y = span(b);
+  return !x || !y || (x[0] < y[1] && y[0] < x[1]);
 }
 
 /**
@@ -356,40 +325,40 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
       return { text: d.text.trim(), reason: d.reason?.trim() || null, status, rejected: clean(d.rejected), evidence };
     });
 
-  const declined: DeclinedTask[] = [];
-  const addDeclined = (d: DeclinedTask) => {
-    const by = norm(d.by);
-    if (!declined.some((x) => sameName(norm(x.by), by) && (norm(x.task) === norm(d.task) || (!!x.evidence && x.evidence.ts === d.evidence?.ts)))) declined.push(d);
-  };
-  for (const d of draft.declined) {
-    const by = norm(d.by ?? "");
-    if (!d.task.trim() || !by || !(isSpeaker(by) || wasSaid(by))) continue;
-    addDeclined({ task: d.task.trim(), by: d.by.trim(), evidence: evidenceFor(d.evidence).evidence });
-  }
+  // Whether a line is the person's own: decided by its speaker, never by its words.
+  const saidBy = (line: Utterance | null, person: string | null) => !!line && !!person && sameName(norm(line.speaker), norm(person));
 
-  const actionItems: ActionItem[] = draft.actionItems
+  const items = draft.actionItems
     .filter((a) => a.task.trim())
-    .flatMap((a) => {
+    .map((a) => {
       const { evidence, line } = evidenceFor(a.evidence);
       const name = norm(a.owner ?? "");
       // A name in Latin script cannot be looked up in a line written in another script: there the verified line stands in for it.
       const unreadable = !!line && !/[a-z]/i.test(line.text);
       const owner = name && (isSpeaker(name) || wasSaid(name) || unreadable) ? a.owner!.trim() : null;
       const due = a.due?.trim() && (wasSaid(a.dueSaid) || wasSaid(a.due)) ? a.due.trim() : null;
-      // The cited line is a refusal by the owner, or by someone when nobody owns it: a declined task, not one to do.
-      if (line && declinesTask(line.text) && (!owner || sameName(norm(line.speaker), norm(owner)))) {
-        addDeclined({ task: a.task.trim(), by: line.speaker, evidence });
-        return [];
-      }
-      return [{
-        task: a.task.trim(),
-        owner,
-        due,
-        dueDate: due && ctx.date ? resolveDue(due, ctx.date) : null,
-        committed: !!owner && ownerTookItOn(owner, a.task, line, lines),
-        evidence,
-      }];
+      const item: ActionItem = { task: a.task.trim(), owner, due, dueDate: due && ctx.date ? resolveDue(due, ctx.date) : null, committed: saidBy(line, owner), evidence };
+      return { item, line };
     });
+
+  const declined: DeclinedTask[] = [];
+  for (const d of draft.declined) {
+    const task = d.task.trim();
+    if (!task) continue;
+    const { evidence, line } = evidenceFor(d.evidence);
+    const name = norm(d.by ?? "");
+    const by = name && (isSpeaker(name) || wasSaid(name)) ? d.by.trim() : null;
+    if (!line || !evidence || !saidBy(line, by)) {
+      // Not said by them, or not found: not shown as a refusal. A task of theirs, not confirmed.
+      items.push({ item: { task, owner: by, due: null, dueDate: null, committed: false, evidence }, line });
+      continue;
+    }
+    // The model also made them the owner of a task on the same words. It cannot be both: the task stays, not confirmed.
+    const both = items.filter((x) => x.line === line && x.item.evidence && saidBy(line, x.item.owner) && sameWords(x.item.evidence.quote, evidence.quote, line.text));
+    for (const x of both) x.item.committed = false;
+    if (!both.length && !declined.some((x) => sameName(norm(x.by), norm(by!)) && norm(x.task) === norm(task))) declined.push({ task, by: by!, evidence });
+  }
+  const actionItems = items.map((x) => x.item);
 
   return {
     version: 2,

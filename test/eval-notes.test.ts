@@ -183,13 +183,13 @@ describe("notes eval: grading stored notes (--from)", () => {
   const [c] = loadCases(ROOT, ["adv-interleaved"]);
   const kase = c!;
   const ctx = summaryContext({ title: kase.title, transcript: kase.transcript, state: null });
-  // What the paid run's model wrote for the reassigned load test: it cites Eli, Sana offered two lines before.
+  // The reassigned load test, cited at Sana's own offer: confirmed.
   const today = groundSummary(
     {
       kind: "design",
       topics: [],
       decisions: [],
-      actionItems: [{ task: "Run the export load test", owner: "Sana", due: "next Tuesday", dueSaid: "next Tuesday", evidence: { ts: "00:14:50", quote: "Sana owns export load test next Tuesday" } }],
+      actionItems: [{ task: "Run the export load test", owner: "Sana", due: "next Tuesday", dueSaid: "next Tuesday", evidence: { ts: "00:14:40", quote: "I can do benchmark instead" } }],
       declined: [],
       openQuestions: [],
       tldr: "t",
@@ -216,7 +216,7 @@ describe("notes eval: grading stored notes (--from)", () => {
     expect(same!.reuse?.results).toHaveLength(llmIds.length);
     expect(same!.judgeCall).toBeNull();
     expect(changed!.reuse).toBeNull();
-    expect(changed!.why).toEqual(["now: - [ ] **Sana**: Run the export load test (due next Tuesday) `00:14:50`"]);
+    expect(changed!.why).toEqual(["now: - [ ] **Sana**: Run the export load test (due next Tuesday) `00:14:40`"]);
     expect(changed!.judgeCall!.costUsd).toBeGreaterThan(0);
 
     const judged: JudgeInput[] = [];
