@@ -5,7 +5,8 @@ speaker, as Discord delivers it.
     python -I bench/asr/bakeoff/make_audio.py --meeting bench/asr/bakeoff/meetings/m1-standup.txt --out out/bakeoff/calls
 
 Per line: edge-tts (Microsoft neural voices, hi-IN and en-IN; only the script's text is sent) with
-the speaker's voice, rate and pitch. Then, per speaker:
+the speaker's voice, rate and pitch. edge-tts has two hi-IN voices (Madhur, Swara), so people are
+told apart by pitch and rate; en-IN voices are only for people who say no Hindi word. Then, per speaker:
   - level: the speaker's gain in dB (laptop mics differ);
   - noise: "room" (pink noise about 32 dB under the voice) or "keyboard" (clicks, 3 to 6 a second,
     in some lines), only while the speaker transmits;
@@ -104,6 +105,10 @@ async def _tts(text: str, p: Person, mp3: Path) -> None:
 
 
 def tts(text: str, p: Person, cache: Path) -> np.ndarray:
+    # The en-IN voices skip Devanagari without a sound (checked: Hindi forced on their output
+    # gives no Hindi words, and the clip is shorter). Anyone who says a Hindi word needs a hi-IN voice.
+    if re.search(r"[\u0900-\u097f]", text) and not p.voice.startswith("hi-IN"):
+        raise ValueError(f"{p.name}: {p.voice} cannot read Devanagari: {text[:50]}")
     key = hashlib.sha1(f"{p.voice}|{p.rate}|{p.pitch}|{text}".encode()).hexdigest()[:16]
     mp3 = cache / f"{key}.mp3"
     if not mp3.exists() or mp3.stat().st_size < 1000:

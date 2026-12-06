@@ -2,8 +2,8 @@
 # KnowIdea people. Same format as m1-standup.txt.
 title: Vidyut Learning pilot call
 date: 2026-12-08
-person: Aarav | en-IN-PrabhatNeural | rate=-12% | pitch=-6Hz | gain=-2 | noise=room
-person: Sneha | en-IN-NeerjaNeural | rate=-8% | pitch=+0Hz | gain=-8 | noise=none
+person: Aarav | hi-IN-MadhurNeural | rate=-12% | pitch=-6Hz | gain=-2 | noise=room
+person: Sneha | hi-IN-SwaraNeural | rate=-8% | pitch=-8Hz | gain=-8 | noise=none
 person: Meera | en-IN-NeerjaExpressiveNeural | rate=-18% | pitch=-10Hz | gain=-4 | noise=keyboard
 ---
 Aarav: Hi Meera, good afternoon. Can you hear us okay? This is Aarav, and I have Sneha with me, she handles quality and security on our side.

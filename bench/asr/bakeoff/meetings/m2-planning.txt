@@ -4,8 +4,8 @@ title: Kakashi v2 planning
 date: 2026-12-07
 person: Aarav | hi-IN-MadhurNeural | rate=-10% | pitch=+0Hz | gain=-3 | noise=room
 person: Priya | hi-IN-SwaraNeural | rate=-4% | pitch=+0Hz | gain=-5 | noise=none
-person: Rohan | en-IN-PrabhatNeural | rate=-2% | pitch=+0Hz | gain=-1 | noise=keyboard
-person: Sneha | en-IN-NeerjaExpressiveNeural | rate=-16% | pitch=+0Hz | gain=-10 | noise=room
+person: Rohan | hi-IN-MadhurNeural | rate=-2% | pitch=+10Hz | gain=-1 | noise=keyboard
+person: Sneha | hi-IN-SwaraNeural | rate=-16% | pitch=-8Hz | gain=-10 | noise=room
 ---
 Aarav: Okay, तो आज का agenda simple है। Kakashi v2 में क्या जाएगा, कौन करेगा, और कब तक। Umm, हमारे पास basically तीन features हैं list में।
 Aarav: पहला, notes page पे Hindi transcript download. दूसरा, action items का Linear integration. और तीसरा, Slack support, जो Vidyut Learning वालों ने माँगा था।

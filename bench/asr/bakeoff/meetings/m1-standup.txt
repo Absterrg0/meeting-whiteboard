@@ -1,13 +1,13 @@
 # Fabricated call 1: daily standup, Hinglish, 5 people. Written for the ASR bake-off
-# (bench/asr/bakeoff/README.md). Hindi in Devanagari, English words in Latin script, as the
+# (bench/asr/bakeoff/). Hindi in Devanagari, English words in Latin script, as the
 # TTS voices read them. "(−0.6)" after a name: the line starts 0.6 s before the previous one
 # ends (an interruption). "(+2.0)": a 2 s pause before it. Default pause: 0.4 to 1.1 s.
 title: Daily standup
 date: 2026-12-07
 person: Aarav | hi-IN-MadhurNeural | rate=-8% | pitch=+0Hz | gain=-2 | noise=room
 person: Priya | hi-IN-SwaraNeural | rate=-2% | pitch=+0Hz | gain=-6 | noise=keyboard
-person: Rohan | en-IN-PrabhatNeural | rate=-6% | pitch=+0Hz | gain=0 | noise=none
-person: Sneha | en-IN-NeerjaNeural | rate=-12% | pitch=+0Hz | gain=-9 | noise=room
+person: Rohan | hi-IN-MadhurNeural | rate=-6% | pitch=+10Hz | gain=0 | noise=none
+person: Sneha | hi-IN-SwaraNeural | rate=-12% | pitch=-8Hz | gain=-9 | noise=room
 person: Kabir | hi-IN-MadhurNeural | rate=-20% | pitch=-14Hz | gain=-4 | noise=keyboard
 ---
 Aarav: हाँ, good morning everyone. सब आ गए? Priya, Rohan, Sneha... Kabir भी है। ठीक है, चलो start करते हैं, ज़्यादा time नहीं लेंगे, ten thirty पे मेरी एक और call है।
