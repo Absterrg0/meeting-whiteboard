@@ -13,6 +13,8 @@
  * ones a real call would get. After the last frame the clock follows real time, for the final pass.
  * Speed is measured from the worker: per-utterance processing time, and the worker's CPU seconds.
  *
+ * BAKEOFF_FINAL=gaps runs the service's FINAL_ASR=gaps instead of the full final pass.
+ *
  * Writes <out>/live.jsonl, final.jsonl (the transcript the notes are written from), timing.json.
  */
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -22,7 +24,7 @@ import { Downsampler48to16 } from "../../../src/voice/audio.js";
 import { AsrSupervisor, HttpAsr, type UtteranceResult } from "../../../src/voice/asrClient.js";
 import { ScriptedVoiceSource } from "../../../src/voice/fakeSource.js";
 import { MeetingManager } from "../../../src/voice/manager.js";
-import { DEFAULT_MEETING_CONFIG } from "../../../src/voice/meeting.js";
+import { DEFAULT_MEETING_CONFIG, finalAsrMode } from "../../../src/voice/meeting.js";
 import { LocalDirSink } from "../../../src/voice/sink.js";
 
 const args = process.argv.slice(2);
@@ -36,6 +38,9 @@ const outDir = resolve(opt("out"));
 mkdirSync(outDir, { recursive: true });
 const here = resolve(new URL(".", import.meta.url).pathname);
 const repo = resolve(here, "../../..");
+// BAKEOFF_FINAL=gaps: the service's FINAL_ASR=gaps (the live lines are the transcript; only what the
+// live pass missed is transcribed again). Default full, as the service runs today.
+const finalAsr = finalAsrMode(process.env.BAKEOFF_FINAL ?? "full");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
 
 interface Frame {
@@ -119,7 +124,7 @@ async function main() {
     log: (level, msg) => (level !== "info" ? console.log(`${level} ${msg}`) : undefined),
     maxConcurrent: 1,
     now,
-    config: { ...DEFAULT_MEETING_CONFIG, emptyTimeoutMs: 3000, checkpointMs: 3600_000, finalPollMs: 1000, finalAsr: "full" },
+    config: { ...DEFAULT_MEETING_CONFIG, emptyTimeoutMs: 3000, checkpointMs: 3600_000, finalPollMs: 1000, finalAsr },
   });
   const r = await manager.start("910000000000000100", "910000000000000200", people[0]!.userId);
   if (r.kind !== "created") throw new Error(`start: ${r.kind}`);
@@ -157,6 +162,7 @@ async function main() {
     threads: Number(process.env.ASR_THREADS ?? 8),
     call: callDir.split("/").pop(),
     audioSec: Math.round(audioSec * 10) / 10,
+    finalAsr,
     status: m.status,
     finalSource: fin?.source ?? null,
     liveLines: m.lines.length,

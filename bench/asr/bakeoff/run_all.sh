@@ -1,7 +1,8 @@
 #!/bin/bash
 # The bake-off's runs on kakashi-2, one at a time, in order of what the report needs first.
 # Resumable: a step whose output exists is skipped. Steps:
-#   p2 <candidate>         the four fabricated calls through the service flow (replay.ts)
+#   p2 <candidate> [gaps]  the four fabricated calls through the service flow (replay.ts);
+#                          "gaps" skips the full final pass (FINAL_ASR=gaps), into runs/<candidate>-gaps
 #   p1 <candidate> <mode>  the MUCS subset (part1.py), live or final
 #
 #   BAKE=~/bake bench/asr/bakeoff/run_all.sh "p2 today" "p1 today live" ...
@@ -21,13 +22,14 @@ for step in "$@"; do
   case $1 in
     p2)
       for m in m1-standup m2-planning m3-customer m4-technical; do
-        out=$BAKE/runs/$2/$m
+        mode=${3:-full}
+        out=$BAKE/runs/$2$([ "$mode" = gaps ] && echo -gaps)/$m
         [ -f "$out/timing.json" ] && continue
         echo "$(date +%T) start p2 $2 $m"
         s0=$(date +%s)
-        BAKEOFF_CANDIDATE=$2 pnpm exec tsx bench/asr/bakeoff/replay.ts --call "$BAKE/calls/$m" --out "$out" > "$BAKE/logs/p2-$2-$m.log" 2>&1
+        BAKEOFF_FINAL=$mode BAKEOFF_CANDIDATE=$2 pnpm exec tsx bench/asr/bakeoff/replay.ts --call "$BAKE/calls/$m" --out "$out" > "$BAKE/logs/p2-$2-$mode-$m.log" 2>&1
         echo "$(date +%T) done p2 $2 $m exit $? in $(( $(date +%s) - s0 )) s, mean steal $(steal $(( ($(date +%s) - s0) / 5 + 1 )))%"
-        tail -1 "$BAKE/logs/p2-$2-$m.log" | cut -c1-600
+        tail -1 "$BAKE/logs/p2-$2-$mode-$m.log" | cut -c1-600
       done
       ;;
     p1)
