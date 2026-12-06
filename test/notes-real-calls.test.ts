@@ -70,7 +70,7 @@ describe("an owner who took the task on is confirmed, whichever line the model c
     ]);
   });
 
-  it("adv-flipflop: an owner who only said yes to something else, or said no, stays unconfirmed", async () => {
+  it("adv-flipflop: a yes about nothing else counts; a yes to something else, or a no, does not", async () => {
     const r = await notes(
       "adv-flipflop",
       draft({
@@ -79,12 +79,15 @@ describe("an owner who took the task on is confirmed, whichever line the model c
           item("Write the cache invalidation note.", "Omar", "Friday", ev("00:13:38", "Omar, write cache invalidation?")),
           // Lena's own line.
           item("Write the cache invalidation note.", "Lena", "Friday", ev("00:13:53", "I will own invalidation note by Friday.")),
+          // Omar asks at 00:13:14; Priya answers the next line with a yes that names no other task.
+          item("Benchmark object fetch latency.", "Priya", "next Monday", ev("00:13:14", "Priya, benchmark object fetch latency?")),
         ],
       }),
     );
     expect(r.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
       ["Omar", false],
       ["Lena", true],
+      ["Priya", true],
     ]);
   });
 });

@@ -306,7 +306,7 @@ const NEAR_SEC = 90;
  * which line the model happened to quote:
  *  - the cited line is the owner's, and it is not a refusal;
  *  - or the owner said an acceptance within a few lines of the cited line that is about this task
- *    (shares a word with it) or is short ("yep next Tuesday");
+ *    (shares a word with it) or about nothing else ("yep next Tuesday", "I can do it by next Monday");
  *  - or the owner said an acceptance anywhere in the call that shares two content words with the
  *    task and the cited line ("I will check bridge disk encryption by Friday" eight minutes before
  *    "Encryption stays open ... Ivo owns follow-up by Friday").
@@ -322,7 +322,7 @@ function ownerTookItOn(owner: string, task: string, cited: Utterance | null, lin
     if (!isOwner(u) || !acceptsTask(u.text)) return false;
     const words = stems(u.text, names);
     const near = !!cited && Math.abs(u.idx - cited.idx) <= NEAR_LINES && Math.abs(u.t - cited.t) <= NEAR_SEC;
-    if (near && (shared(words, about) >= 1 || norm(u.text).split(" ").length <= 6)) return true;
+    if (near && (shared(words, about) >= 1 || words.size === 0)) return true;
     return shared(words, about) >= 2;
   });
 }
