@@ -16,6 +16,13 @@
  * Every case costs two model calls per arm (the notes, the judge). --dry-run makes no call: it
  * prints each call it would make with an estimate of its tokens and cost. Writes
  * out/eval-notes-<stamp>.json with the usage per role, and the notes next to it as markdown.
+ *
+ * --from out/eval-notes-<stamp>.json[,more.json] grades notes a run already wrote instead of
+ * writing new ones: no notes call. The stored notes go through today's checks in code again
+ * (groundSummary, the markdown), the code checks are graded for free, and the judge is called only
+ * for notes that came out different from what was judged before, or that were never judged.
+ * After a change to the checks in code, that is the whole cost of a rerun. After a prompt change
+ * the notes must be written again: run without --from.
  */
 import "dotenv/config";
 import { generateText, Output } from "ai";
@@ -23,7 +30,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { addUsage, emptyUsage, estimateCostUsd, languageModel, mergeUsage, parseModel, providerOptions, type Usage } from "./agent/llm.js";
-import { MEETING_KINDS, Summarizer, summaryConfigFromEnv, summaryRequest, unverifiedCount, type MeetingSummary, type SummaryConfig, type SummaryInput, type SummaryResult } from "./agent/summary.js";
+import { groundSummary, MEETING_KINDS, Summarizer, summaryConfigFromEnv, summaryContext, summaryMarkdown, summaryRequest, unverifiedCount, type MeetingSummary, type SummaryConfig, type SummaryDraft, type SummaryInput, type SummaryResult } from "./agent/summary.js";
 import type { DocState, Utterance } from "./core/types.js";
 import { parseTranscript } from "./ingest/transcript.js";
 
@@ -421,6 +428,112 @@ export function planCalls(cases: NotesCase[], arms: Arm[], config: SummaryConfig
   return { calls, skipped };
 }
 
+// ---------- grading stored notes ----------
+
+/** What a stored summary says the model wrote, as far as the stored notes keep it (a cleared owner or due date stays cleared). */
+export function draftFromStored(s: MeetingSummary): SummaryDraft {
+  const ev = (e: { ts: string; quote: string } | null) => ({ ts: e?.ts ?? "", quote: e?.quote ?? "" });
+  return {
+    kind: s.kind,
+    topics: s.topics,
+    decisions: s.decisionDetails.map((d) => ({ text: d.text, reason: d.reason, status: d.status, rejected: d.rejected, evidence: ev(d.evidence) })),
+    actionItems: s.actionItems.map((a) => ({ task: a.task, owner: a.owner, due: a.due, dueSaid: a.due, evidence: ev(a.evidence) })),
+    declined: (s.declined ?? []).map((d) => ({ task: d.task, by: d.by, evidence: ev(d.evidence) })),
+    openQuestions: s.openQuestions,
+    tldr: s.tldr,
+  };
+}
+
+/** The notes as the judge sees them, without fields that are new and empty (an old summary has no `declined`). */
+const judgedForm = (s: MeetingSummary, markdown: string) => JSON.stringify({ ...s, declined: s.declined?.length ? s.declined : undefined }) + "\n" + markdown;
+
+export interface StoredGrade {
+  name: string;
+  arm: Arm;
+  stateFile: string | null;
+  summary: MeetingSummary;
+  markdown: string;
+  /** Checks graded in code, now. */
+  code: CheckResult[];
+  llm: LlmCheck[];
+  /** The stored judge verdicts when the judged notes are unchanged; null when the judge must run. */
+  reuse: { results: CheckResult[]; unsupported: NotesReport["unsupported"] } | null;
+  /** Why the judge must run: the lines of the page that changed, or that it never ran. */
+  why: string[];
+  judgeCall: { inputTokens: number; outputTokens: number; costUsd: number | null } | null;
+}
+
+/** The newest stored report with notes for each case and arm, across `files` in order (a later file wins). */
+export function loadStored(files: string[]): NotesReport[] {
+  const byKey = new Map<string, NotesReport>();
+  for (const f of files) {
+    for (const r of (JSON.parse(readFileSync(f, "utf8")) as { reports?: NotesReport[] }).reports ?? []) if (r.summary) byKey.set(`${r.name} ${r.arm}`, r);
+  }
+  return [...byKey.values()];
+}
+
+/** For each stored note of `cases` and `arms`: today's version of it, its code checks, and whether the judge must run again. */
+export function planStored(cases: NotesCase[], stored: NotesReport[], arms: Arm[], judgeModel: string): { grades: StoredGrade[]; missing: { name: string; arm: Arm }[] } {
+  const grades: StoredGrade[] = [];
+  const missing: { name: string; arm: Arm }[] = [];
+  for (const c of cases) {
+    for (const arm of arms) {
+      const old = stored.find((r) => r.name === c.name && r.arm === arm);
+      if (!old?.summary) {
+        missing.push({ name: c.name, arm });
+        continue;
+      }
+      const ctx = { ...summaryContext({ title: c.title, transcript: c.transcript, state: null, date: c.date ?? undefined }), coverage: old.summary.coverage };
+      const summary = groundSummary(draftFromStored(old.summary), c.transcript, ctx);
+      const markdown = summaryMarkdown(c.title, summary);
+      const llm = c.checks.filter((k): k is LlmCheck => k.type === "llm");
+      const code = c.checks.filter((k): k is Exclude<NotesCheck, LlmCheck> => k.type !== "llm").map((k) => gradeNotesCheck(k, summary, markdown));
+      const same = judgedForm(summary, markdown) === judgedForm(old.summary, old.markdown);
+      const judgedBefore = !old.error && llm.every((k) => old.results.some((r) => r.id === k.id && r.type === "llm"));
+      const reuse = !llm.length || (same && judgedBefore) ? { results: old.results.filter((r) => r.type === "llm"), unsupported: old.unsupported } : null;
+      const before = new Set(old.markdown.split("\n"));
+      const changed = markdown.split("\n").filter((l) => l.trim() && !before.has(l));
+      const why = reuse
+        ? []
+        : [...(judgedBefore ? [] : [`never judged${old.error ? `: ${old.error.slice(0, 80)}` : ""}`]), ...changed.map((l) => `now: ${l.trim().slice(0, 140)}`), ...(judgedBefore && !changed.length ? ["the notes JSON changed"] : [])];
+      let judgeCall: StoredGrade["judgeCall"] = null;
+      if (!reuse) {
+        const inputTokens = tok(NOTES_JUDGE_SYSTEM) + tok(judgeRequest({ checks: llm, transcript: c.transcript, summary, markdown }));
+        const outputTokens = 500 + llm.length * 70;
+        judgeCall = { inputTokens, outputTokens, costUsd: estimateCostUsd(judgeModel, inputTokens, outputTokens) };
+      }
+      grades.push({ name: c.name, arm, stateFile: old.stateFile, summary, markdown, code, llm, reuse, why, judgeCall });
+    }
+  }
+  return { grades, missing };
+}
+
+/** Reports for planned stored grades: the judge runs only where `reuse` is null. No notes call. */
+export async function gradeStored(c: NotesCase[], grades: StoredGrade[], judge: NotesEvalDeps["judge"], onReport?: (r: NotesReport) => void): Promise<NotesReport[]> {
+  const reports: NotesReport[] = [];
+  for (const g of grades) {
+    const kase = c.find((x) => x.name === g.name)!;
+    const items = g.summary.decisionDetails.length + g.summary.actionItems.length;
+    const base = { name: g.name, arm: g.arm, stateFile: g.stateFile, evidence: { items, verified: items - unverifiedCount(g.summary) }, model: "stored", summary: g.summary, markdown: g.markdown };
+    let judged: { results: CheckResult[]; unsupported: NotesReport["unsupported"]; usage: Usage };
+    try {
+      judged = g.reuse ? { ...g.reuse, usage: emptyUsage() } : await judge({ checks: g.llm, transcript: kase.transcript, summary: g.summary, markdown: g.markdown });
+    } catch (e) {
+      const error = `judge call failed: ${(e as Error).message}`;
+      const results = kase.checks.map((k) => g.code.find((r) => r.id === k.id) ?? { id: k.id, type: k.type, desc: k.desc, pass: false, reason: error });
+      const r: NotesReport = { ...base, results, passed: results.filter((x) => x.pass).length, total: results.length, unsupported: [], usage: { summary: emptyUsage(), judge: emptyUsage() }, error };
+      reports.push(r);
+      onReport?.(r);
+      continue;
+    }
+    const results = kase.checks.map((k) => (k.type === "llm" ? (judged.results.find((r) => r.id === k.id) ?? { id: k.id, type: k.type, desc: k.desc, pass: false, reason: "judge returned no verdict" }) : g.code.find((r) => r.id === k.id)!));
+    const r: NotesReport = { ...base, results, passed: results.filter((x) => x.pass).length, total: results.length, unsupported: judged.unsupported, usage: { summary: emptyUsage(), judge: judged.usage } };
+    reports.push(r);
+    onReport?.(r);
+  }
+  return reports;
+}
+
 // ---------- CLI ----------
 
 function arg(name: string): string | undefined {
@@ -428,7 +541,7 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const FLAGS_WITH_VALUE = new Set(["arms", "state-dir", "model", "effort", "concurrency"]);
+const FLAGS_WITH_VALUE = new Set(["arms", "state-dir", "model", "effort", "concurrency", "from"]);
 
 function positionalArgs(): string[] {
   const out: string[] = [];
@@ -459,6 +572,8 @@ async function main() {
     ...(effort === "low" || effort === "medium" || effort === "high" ? { effort } : {}),
   };
   const judgeModel = process.env.JUDGE_MODEL ?? "anthropic/claude-sonnet-5-5";
+  const from = arg("from");
+  if (from) return mainFromStored(from.split(",").map((f) => f.trim()).filter(Boolean), names, arg("arms") ? (arms as Arm[]) : [...ARMS], judgeModel);
   const cases = loadCases(".", names);
   const stateFor = (name: string) => {
     const file = findState(stateDir, name);
@@ -519,6 +634,47 @@ async function main() {
   writeFileSync(outFile, JSON.stringify({ config, judge: judgeModel, arms, stateDir, liveCostUsd: liveCost, byArm: run.byArm, comparison: cmp, skipped: run.skipped, reports: run.reports }, null, 2));
   console.log(`Wrote ${outFile} and the notes in ${outDir}/`);
   process.exit(run.reports.every((r) => r.passed === r.total) ? 0 : 1);
+}
+
+/** --from: grade stored notes. The judge runs only for notes that changed or were never judged. */
+async function mainFromStored(files: string[], names: string[], arms: Arm[], judgeModel: string) {
+  const stored = loadStored(files);
+  const cases = loadCases(".", names);
+  const { grades, missing } = planStored(cases, stored, arms, judgeModel);
+  const dry = process.argv.includes("--dry-run");
+  console.log(`${dry ? "DRY RUN: no model is called. " : ""}Grading stored notes from ${files.join(", ")}: no notes call; judge ${judgeModel} only where the notes changed or were never judged.\n`);
+  for (const g of grades) {
+    const codePass = g.code.filter((r) => r.pass).length;
+    const cost = g.judgeCall ? `judge in ~${g.judgeCall.inputTokens} out ~${g.judgeCall.outputTokens} ${usd(g.judgeCall.costUsd)}` : `stored verdicts reused, $0`;
+    console.log(`${pad(g.name, 26)} ${pad(g.arm, 11)} code checks ${codePass}/${g.code.length}  ${g.llm.length} judge checks: ${cost}`);
+    for (const r of g.code) if (!r.pass) console.log(`    FAIL  ${pad(r.id, 24)} ${r.reason.slice(0, 140)}`);
+    for (const w of g.why.slice(0, 6)) console.log(`    ${w}`);
+    if (g.why.length > 6) console.log(`    ... ${g.why.length - 6} more changed lines`);
+  }
+  for (const m of missing) console.log(`${pad(m.name, 26)} ${pad(m.arm, 11)} no stored notes: needs a notes call (run without --from)`);
+  const calls = grades.filter((g) => g.judgeCall);
+  const total = calls.reduce((a, g) => a + (g.judgeCall!.costUsd ?? 0), 0);
+  console.log(`\nTOTAL ${calls.length} judge calls, estimated ${usd(total)}; ${grades.length - calls.length} of ${grades.length} stored notes reuse their verdicts; 0 notes calls.`);
+  if (dry) return;
+
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const reports = await gradeStored(cases, grades, (input) => judgeWithModel(judgeModel, input), (r) =>
+    console.log(`[graded] ${r.name} (${r.arm}): ${r.passed}/${r.total}, judge $${r.usage.judge.costUsd.toFixed(4)}${r.error ? `, ERROR ${r.error}` : ""}`),
+  );
+  const outDir = join("out", `eval-notes-${stamp}`);
+  mkdirSync(outDir, { recursive: true });
+  for (const r of reports) {
+    writeFileSync(join(outDir, `${r.name}.${r.arm}.md`), r.markdown);
+    for (const c of r.results) if (!c.pass) console.log(`  FAIL  ${pad(`${r.name}/${r.arm}`, 30)} ${pad(c.id, 24)} ${c.reason.slice(0, 140)}`);
+  }
+  const byArm = Object.fromEntries(arms.map((a) => [a, totals(reports.filter((r) => r.arm === a))]));
+  const cmp = compareArms(reports);
+  for (const [arm, t] of Object.entries(byArm)) console.log(`ARM ${pad(arm, 11)} ${t.passed}/${t.total} passed over ${t.cases} cases; judge $${t.usage.judge.costUsd.toFixed(3)}`);
+  if (cmp) console.log(`Transcript against state over ${cmp.cases.length} cases: ${cmp.transcript.passed}/${cmp.transcript.total} against ${cmp.state.passed}/${cmp.state.total} (delta ${cmp.delta >= 0 ? "+" : ""}${cmp.delta}).`);
+  const outFile = join("out", `eval-notes-${stamp}.json`);
+  writeFileSync(outFile, JSON.stringify({ from: files, judge: judgeModel, arms, byArm, comparison: cmp, missing, reports }, null, 2));
+  console.log(`Wrote ${outFile} and the notes in ${outDir}/`);
+  process.exit(reports.every((r) => r.passed === r.total) ? 0 : 1);
 }
 
 // Only run when executed directly (tests import the helpers).

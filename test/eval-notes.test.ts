@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emptyUsage } from "../src/agent/llm.js";
-import { groundSummary, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
+import { groundSummary, summaryContext, summaryMarkdown, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
 import { emptyState, type DocState } from "../src/core/types.js";
-import { compareArms, findState, gradeNotesCheck, loadCases, planCalls, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
+import { compareArms, findState, gradeNotesCheck, gradeStored, loadCases, loadStored, planCalls, planStored, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -176,5 +176,67 @@ describe("notes eval", () => {
     expect(quick.inputTokens).toBeLessThan(2000);
     expect(long.costUsd).toBeCloseTo((long.inputTokens * 2 + long.outputTokens * 10) / 1e6);
     expect(planCalls(cases, ["transcript"], { model: "openai/some-new-model", effort: "low" }, "anthropic/claude-sonnet-5-5", () => null).calls[0]!.costUsd).toBeNull();
+  });
+});
+
+describe("notes eval: grading stored notes (--from)", () => {
+  const [c] = loadCases(ROOT, ["adv-interleaved"]);
+  const kase = c!;
+  const ctx = summaryContext({ title: kase.title, transcript: kase.transcript, state: null });
+  // What the paid run's model wrote for the reassigned load test: it cites Eli, Sana offered two lines before.
+  const today = groundSummary(
+    {
+      kind: "design",
+      topics: [],
+      decisions: [],
+      actionItems: [{ task: "Run the export load test", owner: "Sana", due: "next Tuesday", dueSaid: "next Tuesday", evidence: { ts: "00:14:50", quote: "Sana owns export load test next Tuesday" } }],
+      declined: [],
+      openQuestions: [],
+      tldr: "t",
+    },
+    kase.transcript,
+    ctx,
+  );
+  const llmIds = kase.checks.filter((k) => k.type === "llm").map((k) => k.id);
+  const verdicts = llmIds.map((id) => ({ id, type: "llm" as const, desc: id, pass: true, reason: "stored verdict" }));
+  const report = (arm: "transcript" | "state", summary: MeetingSummary, error?: string): NotesReport => ({
+    name: kase.name, arm, stateFile: null, results: verdicts, passed: verdicts.length, total: verdicts.length, unsupported: [],
+    evidence: { items: 1, verified: 1 }, usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "m", summary, markdown: summaryMarkdown(kase.title, summary), ...(error ? { error } : {}),
+  });
+
+  it("reuses the stored verdicts of notes that today's checks leave unchanged, and judges only the rest", async () => {
+    // Before the fix the stored notes said "not confirmed".
+    const before = { ...today, actionItems: today.actionItems.map((a) => ({ ...a, committed: false })) };
+    const dir = mkdtempSync(join(tmpdir(), "notes-from-"));
+    const file = join(dir, "eval-notes-x.json");
+    writeFileSync(file, JSON.stringify({ reports: [report("transcript", today), report("state", before)] }));
+    const { grades, missing } = planStored([kase], loadStored([file]), ["transcript", "state"], "anthropic/claude-sonnet-5-5");
+    expect(missing).toEqual([]);
+    const [same, changed] = grades;
+    expect(same!.reuse?.results).toHaveLength(llmIds.length);
+    expect(same!.judgeCall).toBeNull();
+    expect(changed!.reuse).toBeNull();
+    expect(changed!.why).toEqual(["now: - [ ] **Sana**: Run the export load test (due next Tuesday) `00:14:50`"]);
+    expect(changed!.judgeCall!.costUsd).toBeGreaterThan(0);
+
+    const judged: JudgeInput[] = [];
+    const reports = await gradeStored([kase], grades, async (input) => {
+      judged.push(input);
+      return { results: input.checks.map((k) => ({ id: k.id, type: "llm" as const, desc: k.desc, pass: false, reason: "judged again" })), unsupported: [], usage: { ...emptyUsage(), calls: 1 } };
+    });
+    // One judge call, for the changed notes, on today's version of them. No notes call at all.
+    expect(judged).toHaveLength(1);
+    expect(judged[0]!.summary.actionItems[0]!.committed).toBe(true);
+    expect(reports.map((r) => [r.arm, r.passed, r.usage.summary.calls, r.usage.judge.calls])).toEqual([
+      ["transcript", llmIds.length, 0, 0],
+      ["state", 0, 0, 1],
+    ]);
+  });
+
+  it("judges notes whose judge call failed, and lists a case or arm with no stored notes", () => {
+    const { grades, missing } = planStored([kase], [report("transcript", today, "judge call failed: usage limit")], ["transcript", "state"], "anthropic/claude-sonnet-5-5");
+    expect(grades[0]!.reuse).toBeNull();
+    expect(grades[0]!.why[0]).toMatch(/^never judged: judge call failed/);
+    expect(missing).toEqual([{ name: "adv-interleaved", arm: "state" }]);
   });
 });

@@ -24,6 +24,8 @@ Run these on a machine that has `ANTHROPIC_API_KEY`. The first two decide whethe
 | 2 | Notes from the transcript alone against notes with the stored live doc, on the nine eval transcripts, plus a standup, a customer call and the unseen meeting from the transcript alone | `pnpm eval:notes --arms transcript,state --state-dir <dir with the stored eval runs>` | About $1.96: 21 notes calls $1.19, 21 judge calls $0.77. An estimate from request sizes at four characters a token. Hindi text costs more per word. |
 | 3 | The stored real call through the new code, on the sandbox, with the whole call transcribed again | See "Replay" below, `--doc off --final-asr full` | One notes call, $0.03 to $0.06 by the same estimate, plus about $0.015 of sandbox time (the audit's figure). |
 
+To grade notes an earlier run already wrote, with no notes call, pass its report: `pnpm eval:notes --from out/eval-notes-<stamp>.json[,<another>.json] [--dry-run]`. The stored notes go through today's checks in code again. Code checks are free. The judge runs only for notes that came out different from what was judged, or that were never judged; the others keep their stored verdicts. Use it after a change to `groundSummary` or the markdown. After a prompt change, write the notes again: run without `--from`, naming only the cases the change is about.
+
 `<dir with the stored eval runs>` is the folder that holds `eval-<stamp>.json` and the `eval-<name>-<stamp>-r1/state.json` folders of the last `pnpm eval` run. It is not in the repo.
 
 What to read in the output of 2:

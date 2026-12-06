@@ -71,7 +71,7 @@ By default a call gets its notes after it ends: one model call over the transcri
 | `VOCAB` | empty | Team terms and first names for the transcription. Set it on the server; this repo is public. |
 | `PUBLISH_OWNER_IDS` | `on` | `off`: no Discord user id in the published notes. |
 
-`pnpm eval:notes` grades the notes on the eval transcripts, with and without the live doc as input; `--dry-run` prints the calls and the estimated cost without making any. Rollout and rollback: [docs/deploy-notes-first.md](docs/deploy-notes-first.md).
+`pnpm eval:notes` grades the notes on the eval transcripts, with and without the live doc as input; `--dry-run` prints the calls and the estimated cost without making any; `--from out/eval-notes-<stamp>.json` grades notes a run already wrote and calls the judge only for notes that changed. Rollout and rollback: [docs/deploy-notes-first.md](docs/deploy-notes-first.md).
 
 - Plan, API and risks: [docs/discord-voice-plan.md](docs/discord-voice-plan.md)
 - Speed, memory and accuracy on English, Hindi and code-mixed speech: [docs/asr-benchmark.md](docs/asr-benchmark.md)
