@@ -18,6 +18,7 @@ transcript around the line it was said in. The score is the share of occurrences
 Notes. The answer key's "notes" checks, against the summary.json the notes call wrote:
   kind          the notes were written as this kind of call
   action        an action item whose task matches `task` (regex), with this owner, and dueDate
+                (or no resolved date, and the due date as said names that day)
   declined      a declined task by `by` matching `task`
   decision      a decision whose text matches every regex in `all`
   no_decision   no decision matches every regex in `all` unless it also matches `unless`
@@ -114,6 +115,23 @@ def grade_transcript(key: dict, ref: List[dict], hyp: List[dict]) -> dict:
     }
 
 
+ORD = {1: "first", 2: "second", 3: "third", 4: "fourth", 5: "fifth", 6: "sixth", 7: "seventh", 8: "eighth", 9: "ninth", 10: "tenth", 11: "eleventh", 12: "twelfth", 13: "thirteenth", 14: "fourteenth", 15: "fifteenth", 16: "sixteenth", 17: "seventeenth", 18: "eighteenth", 19: "nineteenth", 20: "twentieth", 21: "twenty-first", 22: "twenty-second", 23: "twenty-third"}
+
+
+def due_ok(a: dict, want: str) -> bool:
+    """The resolved date matches; or none was resolved and the date as said names that day ("Friday, 11 December")."""
+    if a.get("dueDate") == want:
+        return True
+    if a.get("dueDate") or not a.get("due"):
+        return False
+    import datetime
+
+    d = datetime.date.fromisoformat(want)
+    return re.search(rf"\b({d.day}(st|nd|rd|th)?|{ORD.get(d.day, '-')})\b", a["due"], re.I) is not None or (
+        d.strftime("%A").lower() in a["due"].lower() and not re.search(r"\d", a["due"])
+    )
+
+
 def grade_notes(key: dict, summary: dict, markdown: str = "") -> dict:
     text = (json.dumps(summary, ensure_ascii=False) + "\n" + markdown).lower()
     acts = summary.get("actionItems") or []
@@ -128,7 +146,7 @@ def grade_notes(key: dict, summary: dict, markdown: str = "") -> dict:
             ok = any(
                 rx(c["task"], a.get("task"))
                 and ("owner" not in c or (a.get("owner") or "").lower() == (c["owner"] or "").lower())
-                and ("dueDate" not in c or a.get("dueDate") == c["dueDate"])
+                and ("dueDate" not in c or due_ok(a, c["dueDate"]))
                 for a in acts
             )
         elif t == "declined":

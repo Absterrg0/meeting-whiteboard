@@ -25,9 +25,6 @@ import unicodedata
 from functools import lru_cache
 from typing import Iterable, List, Sequence
 
-from indic_transliteration import sanscript
-from indic_transliteration.sanscript import transliterate
-
 DEVANAGARI = re.compile(r"[ऀ-ॿ]")
 LATIN = re.compile(r"[A-Za-z]")
 VOWELS = set("aeiouy")
@@ -48,7 +45,9 @@ def _fold(s: str) -> str:
 def translit_word(w: str) -> str:
     if not DEVANAGARI.search(w):
         return _fold(w)
-    t = transliterate(w, sanscript.DEVANAGARI, sanscript.ISO)
+    from indic_transliteration import sanscript
+
+    t = sanscript.transliterate(w, sanscript.DEVANAGARI, sanscript.ISO)
     # Anusvara and chandrabindu are nasals: "ऑपरेटिंग" is "operating", not "oparetimg".
     t = _fold(t.replace("ṁ", "n").replace("m̐", "n"))
     t = re.sub(r"[^a-z0-9]", "", t)
