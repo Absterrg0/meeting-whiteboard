@@ -55,6 +55,16 @@ def prepare(a) -> None:
     print(json.dumps({"segments": len(out), "recordings": len({x["rec"] for x in out}), "minutes": round(sum(x["end"] - x["start"] for x in out) / 60, 1)}))
 
 
+def split(a) -> None:
+    items = [json.loads(l) for l in open(a.subset, encoding="utf-8")]
+    recs = sorted({x["rec"] for x in items})
+    for k, part in enumerate("abc"):
+        mine = set(recs[k * 10 : (k + 1) * 10])
+        out = [x for x in items if x["rec"] in mine]
+        Path(a.subset.replace(".jsonl", f"-{part}.jsonl")).write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in out), encoding="utf-8")
+        print(part, len(out), round(sum(x["end"] - x["start"] for x in out) / 60, 1), "min")
+
+
 def load_audio(subset):
     import soundfile as sf
 
@@ -115,17 +125,34 @@ def run(a) -> None:
 
 
 def score_files(a) -> None:
-    rows = []
+    """Scores each candidate and mode; files of the same candidate and mode (parts a, b, c) are merged."""
+    groups: dict = {}
     for p in a.files:
         lines = [json.loads(l) for l in open(p, encoding="utf-8")]
         meta, items = lines[0]["meta"], lines[1:]
+        g = groups.setdefault((meta["candidate"], meta["mode"]), {"metas": [], "items": []})
+        g["metas"].append(meta)
+        g["items"] += items
+    rows = []
+    for (cand, mode), g in groups.items():
+        items, metas = g["items"], g["metas"]
         refs, hyps = [x["ref"] for x in items], [x["hyp"] or "" for x in items]
-        langs = {}
+        langs: dict = {}
         for x in items:
             langs[x["lang"] or "none"] = langs.get(x["lang"] or "none", 0) + 1
+        audio = sum(m["audio_sec"] for m in metas)
         rows.append(
             {
-                **meta,
+                "candidate": cand,
+                "mode": mode,
+                "parts": len(metas),
+                "segments": len(items),
+                "recordings": len({x["rec"] for x in items}),
+                "audio_min": round(audio / 60, 1),
+                "rtf": round(sum(m["wall_sec"] for m in metas) / audio, 3),
+                "cpu_per_audio_sec": round(sum(m["cpu_per_audio_sec"] * m["audio_sec"] for m in metas) / audio, 3),
+                "threads": sorted({m["threads"] for m in metas}),
+                "peak_rss_mb": max(m["peak_rss_mb"] for m in metas),
                 "wer": round(score.wer([score.basic(r) for r in refs], [score.basic(h) for h in hyps]), 4),
                 "cer": round(score.cer([score.basic(r) for r in refs], [score.basic(h) for h in hyps]), 4),
                 "wer_translit": round(score.wer([score.translit(r) for r in refs], [score.translit(h) for h in hyps]), 4),
@@ -135,6 +162,7 @@ def score_files(a) -> None:
                 "ref_scripts": score.scripts(refs),
                 "langs": langs,
                 "empty": sum(1 for h in hyps if not h.strip()),
+                "ids": sorted(x["id"] for x in items),
             }
         )
     print(json.dumps(rows, ensure_ascii=False, indent=1))
@@ -157,10 +185,12 @@ def main() -> None:
     r.add_argument("--threads", type=int, default=8)
     r.add_argument("--limit", type=int, default=0)
     r.add_argument("--out", required=True)
+    sp = sub.add_parser("split", help="cut the subset into parts a, b, c of 10 recordings each")
+    sp.add_argument("--subset", required=True)
     s = sub.add_parser("score")
     s.add_argument("files", nargs="+")
     a = ap.parse_args()
-    {"prepare": prepare, "run": run, "score": score_files}[a.cmd](a)
+    {"prepare": prepare, "run": run, "score": score_files, "split": split}[a.cmd](a)
 
 
 if __name__ == "__main__":

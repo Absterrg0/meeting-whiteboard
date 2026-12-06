@@ -3,7 +3,7 @@
 # Resumable: a step whose output exists is skipped. Steps:
 #   p2 <candidate> [gaps]  the four fabricated calls through the service flow (replay.ts);
 #                          "gaps" skips the full final pass (FINAL_ASR=gaps), into runs/<candidate>-gaps
-#   p1 <candidate> <mode>  the MUCS subset (part1.py), live or final
+#   p1 <candidate> <mode> <part>  part a, b or c (10 recordings each) of the MUCS subset (part1.py), live or final
 #
 #   BAKE=~/bake bench/asr/bakeoff/run_all.sh "p2 today" "p1 today live" ...
 set -u
@@ -33,12 +33,12 @@ for step in "$@"; do
       done
       ;;
     p1)
-      out=$BAKE/results/p1/$2-$3.jsonl
+      out=$BAKE/results/p1/$2-$3-$4.jsonl
       [ -f "$out" ] && continue
-      echo "$(date +%T) start p1 $2 $3"
-      $PY -I bench/asr/bakeoff/part1.py run --subset "$BAKE/part1/subset.jsonl" --candidate "$2" --mode "$3" --models "$BAKE/models" --threads "$ASR_THREADS" --out "$out.tmp" > "$BAKE/logs/p1-$2-$3.log" 2>&1 && mv "$out.tmp" "$out"
-      echo "$(date +%T) done p1 $2 $3 in $(( $(date +%s) - t0 )) s, mean steal $(steal $(( ($(date +%s) - t0) / 5 + 1 )))%"
-      tail -1 "$BAKE/logs/p1-$2-$3.log" | cut -c1-400
+      echo "$(date +%T) start p1 $2 $3 $4"
+      $PY -I bench/asr/bakeoff/part1.py run --subset "$BAKE/part1/subset-$4.jsonl" --candidate "$2" --mode "$3" --models "$BAKE/models" --threads "$ASR_THREADS" --out "$out.tmp" > "$BAKE/logs/p1-$2-$3-$4.log" 2>&1 && mv "$out.tmp" "$out"
+      echo "$(date +%T) done p1 $2 $3 $4 in $(( $(date +%s) - t0 )) s, mean steal $(steal $(( ($(date +%s) - t0) / 5 + 1 )))%"
+      tail -1 "$BAKE/logs/p1-$2-$3-$4.log" | cut -c1-400
       ;;
   esac
 done
