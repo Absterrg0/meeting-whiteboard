@@ -1,0 +1,43 @@
+#!/bin/bash
+# The bake-off's runs on kakashi-2, one at a time, in order of what the report needs first.
+# Resumable: a step whose output exists is skipped. Steps:
+#   p2 <candidate>         the four fabricated calls through the service flow (replay.ts)
+#   p1 <candidate> <mode>  the MUCS subset (part1.py), live or final
+#
+#   BAKE=~/bake bench/asr/bakeoff/run_all.sh "p2 today" "p1 today live" ...
+set -u
+BAKE=${BAKE:-$HOME/bake}
+REPO=$BAKE/repo
+PY=$BAKE/.venv/bin/python
+export BAKEOFF_MODELS=$BAKE/models BAKEOFF_PY=$PY ASR_THREADS=${ASR_THREADS:-8} OMP_NUM_THREADS=${ASR_THREADS:-8} HF_HUB_OFFLINE=1
+mkdir -p "$BAKE/results/p1" "$BAKE/runs" "$BAKE/logs"
+cd "$REPO" || exit 1
+
+steal() { tail -n "$1" "$BAKE/logs/vmstat.log" | awk '{s+=$(NF-1); n++} END {if (n) printf "%.0f", s/n; else print "?"}'; }
+
+for step in "$@"; do
+  set -- $step
+  t0=$(date +%s)
+  case $1 in
+    p2)
+      for m in m1-standup m2-planning m3-customer m4-technical; do
+        out=$BAKE/runs/$2/$m
+        [ -f "$out/timing.json" ] && continue
+        echo "$(date +%T) start p2 $2 $m"
+        s0=$(date +%s)
+        BAKEOFF_CANDIDATE=$2 pnpm exec tsx bench/asr/bakeoff/replay.ts --call "$BAKE/calls/$m" --out "$out" > "$BAKE/logs/p2-$2-$m.log" 2>&1
+        echo "$(date +%T) done p2 $2 $m exit $? in $(( $(date +%s) - s0 )) s, mean steal $(steal $(( ($(date +%s) - s0) / 5 + 1 )))%"
+        tail -1 "$BAKE/logs/p2-$2-$m.log" | cut -c1-600
+      done
+      ;;
+    p1)
+      out=$BAKE/results/p1/$2-$3.jsonl
+      [ -f "$out" ] && continue
+      echo "$(date +%T) start p1 $2 $3"
+      $PY -I bench/asr/bakeoff/part1.py run --subset "$BAKE/part1/subset.jsonl" --candidate "$2" --mode "$3" --models "$BAKE/models" --threads "$ASR_THREADS" --out "$out.tmp" > "$BAKE/logs/p1-$2-$3.log" 2>&1 && mv "$out.tmp" "$out"
+      echo "$(date +%T) done p1 $2 $3 in $(( $(date +%s) - t0 )) s, mean steal $(steal $(( ($(date +%s) - t0) / 5 + 1 )))%"
+      tail -1 "$BAKE/logs/p1-$2-$3.log" | cut -c1-400
+      ;;
+  esac
+done
+echo "$(date +%T) QUEUE_DONE"

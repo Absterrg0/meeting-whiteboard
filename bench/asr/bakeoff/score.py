@@ -11,7 +11,7 @@ Three levels, from strict to loose:
             now compare letter by letter in one script, but an English word written in
             Devanagari still differs from its English spelling (ऑपरेटिंग against "operating").
   key       translit, then each word cut to a consonant skeleton: vowels and "h" dropped, a few
-            sounds merged (v/w, c/k/q, z/j), doubled letters collapsed. "operating" and
+            sounds merged (v/w, c/k/q, z/s), doubled letters collapsed. "operating" and
             "ऑपरेटिंग" both give "prtng"; "deploy" and "डिप्लॉय" both give "dply". This is
             what says whether a word survived in either script. It also merges some different
             short words, so it is only used for words of three or more letters in term recall,
@@ -62,7 +62,7 @@ def translit(text: str) -> str:
     return " ".join(translit_word(w) for w in basic(text).split())
 
 
-_MERGE = str.maketrans({"v": "w", "c": "k", "q": "k", "z": "j"})
+_MERGE = str.maketrans({"v": "w", "c": "k", "q": "k", "z": "s"})
 
 
 @lru_cache(maxsize=200000)
