@@ -39,7 +39,10 @@ CANDIDATES: Dict[str, dict] = {
     "today": {"model": "large-v3-turbo"},
     "memory": {"model": "large-v3-turbo", "lang_memory": True},
     "large-v3": {"model": "large-v3", "lang_memory": True},
-    "hinglish": {"model": "hinglish", "lang_memory": True, "mixedcode": True},
+    "hinglish": {"model": "hinglish", "lang_memory": True, "mixedcode": True, "no_timestamps": True},
+    # Probes for the Hinglish model's settings (not candidates).
+    "hinglish-ts": {"model": "hinglish", "lang_memory": True, "mixedcode": True},
+    "hinglish-noprompt": {"model": "hinglish", "lang_memory": True, "mixedcode": True, "no_timestamps": True, "no_vocab": True},
     "conformer": {"model": "large-v3-turbo", "hindi_route": True},
 }
 
@@ -75,8 +78,9 @@ class Conformer:
 
 
 class BakeoffEngine(Engine):
-    def __init__(self, *args, lang_memory: bool = False, mixedcode: bool = False, hindi: Optional[Conformer] = None, **kw):
+    def __init__(self, *args, lang_memory: bool = False, mixedcode: bool = False, hindi: Optional[Conformer] = None, no_timestamps: bool = False, **kw):
         super().__init__(*args, **kw)
+        self.no_timestamps = no_timestamps
         self.lang_memory = lang_memory
         self.hindi = hindi
         self._mem = threading.local()
@@ -88,7 +92,7 @@ class BakeoffEngine(Engine):
             orig = self.model.get_prompt
 
             def get_prompt(tokenizer, previous_tokens, without_timestamps=False, prefix=None, hotwords=None):
-                p = orig(tokenizer, previous_tokens, without_timestamps=without_timestamps, prefix=prefix, hotwords=hotwords)
+                p = orig(tokenizer, previous_tokens, without_timestamps=without_timestamps or self.no_timestamps, prefix=prefix, hotwords=hotwords)
                 if tokenizer.language_code == "hi":
                     i = p.index(tokenizer.sot) + 1  # the language token
                     p = p[: i + 1] + [self.mixedcode_id] + p[i + 1 :]
@@ -96,6 +100,12 @@ class BakeoffEngine(Engine):
 
             self.model.get_prompt = get_prompt
         self.languages_seen: Dict[str, int] = {}
+
+    def _options(self, preset, tokenizer, timestamps, max_new_tokens):
+        # The Hinglish fine-tune was trained without timestamp tokens: asked for them, it loops.
+        # Without them a window comes back as one segment, which the final pass assigns to the
+        # utterance its middle falls in.
+        return super()._options(preset, tokenizer, timestamps and not self.no_timestamps, max_new_tokens)
 
     # Per-speaker memory: the final pass transcribes one speaker's track at a time, on the
     # worker thread, chunk by chunk (live utterances may run in between, on the same thread, so
@@ -163,10 +173,11 @@ def build(name: str, models: str, threads: int, vocab_file: Optional[str]) -> Ba
         threads=threads,
         compute_type="int8",
         languages=["en", "hi"],
-        vocab=load_vocabulary(vocab_file),
+        vocab=load_vocabulary(None if spec.get("no_vocab") else vocab_file),
         local_files_only=True,
         lang_memory=spec.get("lang_memory", False),
         mixedcode=spec.get("mixedcode", False),
+        no_timestamps=spec.get("no_timestamps", False),
         hindi=hindi,
     )
 
