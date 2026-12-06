@@ -1,0 +1,158 @@
+/**
+ * The notes eval (src/eval-notes.ts) with a fake notes model and a fake judge: which cases it
+ * finds, what each arm gives the notes call, how checks are graded, and the cost plan of a dry run.
+ */
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { emptyUsage } from "../src/agent/llm.js";
+import type { MeetingSummary, SummaryInput } from "../src/agent/summary.js";
+import { emptyState, type DocState } from "../src/core/types.js";
+import { compareArms, findState, gradeNotesCheck, loadCases, planCalls, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+const NOTES: MeetingSummary = {
+  tldr: "The 4.2 release moves to Monday.",
+  topics: [{ heading: "Release", points: ["4.2 moves from Friday to next Monday."] }],
+  decisions: ["Ship 4.2 next Monday instead of Friday."],
+  actionItems: [
+    { task: "Update the release calendar", owner: "Okello", due: "today" },
+    { task: "Write the note to support about the new date", owner: null, due: null },
+  ],
+  openQuestions: [],
+  nextSteps: [],
+};
+
+function fakes(opts: { failJudgeFor?: string } = {}) {
+  const summarized: SummaryInput[] = [];
+  const judged: JudgeInput[] = [];
+  const usage = (costUsd: number) => ({ ...emptyUsage(), calls: 1, costUsd, inputTokens: 1000, outputTokens: 100 });
+  return {
+    summarized,
+    judged,
+    summarize: async (input: SummaryInput) => {
+      summarized.push(input);
+      return { summary: NOTES, markdown: "# Notes\n\n- 4.2 moves to Monday\n", usage: usage(0.01), model: "fake/notes" };
+    },
+    judge: async (input: JudgeInput) => {
+      judged.push(input);
+      return {
+        results: input.checks.map((c) => ({ id: c.id, type: "llm" as const, desc: c.desc, pass: c.id !== opts.failJudgeFor, reason: "fake" })),
+        unsupported: [{ claim: "x", reason: "not said" }],
+        usage: usage(0.02),
+      };
+    },
+  };
+}
+
+describe("notes eval", () => {
+  it("finds the design-doc cases and the notes cases, each with a transcript and unique check ids", () => {
+    const cases = loadCases(ROOT);
+    const names = cases.map((c) => c.name);
+    for (const n of ["quick-smoke", "long-60", "long-120", "notes-standup", "notes-customer-call", "unseen-meeting"]) expect(names).toContain(n);
+    for (const c of cases) {
+      expect(c.transcript.length, c.name).toBeGreaterThan(5);
+      expect(c.checks.length, c.name).toBeGreaterThan(3);
+      for (const k of c.checks) if (k.type !== "llm") expect(() => new RegExp(k.type === "action" ? k.task : k.pattern, "i"), k.id).not.toThrow();
+    }
+    // From expected/ only the judge checks are used: the regex checks there are about the doc and the diagram.
+    expect(cases.find((c) => c.name === "quick-smoke")!.checks.map((k) => k.type)).toEqual(["llm", "llm", "llm", "llm"]);
+    expect(cases.find((c) => c.name === "notes-standup")!.date).toBe("2026-11-17");
+    expect(() => loadCases(ROOT, ["no-such-case"])).toThrow(/no expected/);
+  });
+
+  it("grades action items by task, owner and due date, and regex checks on the page", () => {
+    const g = (c: Parameters<typeof gradeNotesCheck>[0]) => gradeNotesCheck(c, NOTES, "# Notes\n\n- 4.2 moves to Monday\n");
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", owner: "Okello", due: "today" }).pass).toBe(true);
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", owner: "Brigid" }).pass).toBe(false);
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", owner: "Okello", due: "friday" }).pass).toBe(false);
+    // owner: null means the item must have no owner.
+    expect(g({ type: "action", id: "a", desc: "", task: "support", owner: null }).pass).toBe(true);
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", owner: null }).pass).toBe(false);
+    expect(g({ type: "action", id: "a", desc: "", task: "nothing like this" }).reason).toMatch(/no action item/);
+    expect(g({ type: "notes_includes", id: "a", desc: "", pattern: "monday" }).pass).toBe(true);
+    expect(g({ type: "notes_excludes", id: "a", desc: "", pattern: "friday" }).pass).toBe(true);
+  });
+
+  it("gives the state arm the stored doc state and the transcript arm none, and reports usage per role", async () => {
+    const cases = loadCases(ROOT, ["quick-smoke", "notes-standup"]);
+    const state: DocState = { ...emptyState(), meeting: { ...emptyState().meeting, title: "stored" } };
+    const f = fakes({ failJudgeFor: "limit-300" });
+    const run = await runNotesEval(cases, ["transcript", "state"], {
+      summarize: f.summarize,
+      judge: f.judge,
+      stateFor: (name) => (name === "quick-smoke" ? { file: "/stored/state.json", state } : null),
+    });
+    // Three runs: quick-smoke in both arms, the standup has no stored state.
+    expect(run.reports.map((r) => `${r.name}/${r.arm}`)).toEqual(["notes-standup/transcript", "quick-smoke/transcript", "quick-smoke/state"]);
+    expect(run.skipped).toEqual([{ name: "notes-standup", arm: "state", reason: "no stored state" }]);
+    const sent = (name: string) => f.summarized.filter((s) => s.transcript === cases.find((c) => c.name === name)!.transcript).map((s) => s.state?.meeting.title ?? null);
+    expect(sent("quick-smoke").sort()).toEqual([null, "stored"]);
+    expect(sent("notes-standup")).toEqual([null]);
+
+    const qs = run.reports.find((r) => r.name === "quick-smoke" && r.arm === "transcript")!;
+    expect(qs).toMatchObject({ passed: 3, total: 4, model: "fake/notes" });
+    expect(qs.results.find((r) => r.id === "limit-300")!.pass).toBe(false);
+    expect(qs.unsupported).toHaveLength(1);
+    expect(qs.usage.summary.costUsd).toBe(0.01);
+    expect(qs.usage.judge.costUsd).toBe(0.02);
+    // The standup mixes judge checks with checks graded in code.
+    const st = run.reports.find((r) => r.name === "notes-standup")!;
+    expect(st.results.find((r) => r.id === "act-calendar")).toMatchObject({ type: "action", pass: true });
+    expect(st.results.find((r) => r.id === "act-runner-access")).toMatchObject({ pass: false });
+    expect(f.judged.find((j) => j.transcript === cases[0]!.transcript)!.checks.every((c) => c.type === "llm")).toBe(true);
+
+    expect(run.byArm.transcript).toMatchObject({ cases: 2 });
+    expect(run.byArm.transcript!.usage.summary.costUsd).toBeCloseTo(0.02);
+    // The comparison covers only the case that ran in both arms.
+    expect(run.comparison).toMatchObject({ cases: ["quick-smoke"], delta: 0, withinNoise: true });
+  });
+
+  it("a failed notes call or judge call fails the case's checks and keeps the run going", async () => {
+    const cases = loadCases(ROOT, ["quick-smoke"]);
+    const f = fakes();
+    const down = await runNotesEval(cases, ["transcript"], { summarize: async () => Promise.reject(new Error("overloaded")), judge: f.judge, stateFor: () => null });
+    expect(down.reports[0]).toMatchObject({ passed: 0, total: 4, error: "notes call failed: overloaded" });
+    const noJudge = await runNotesEval(cases, ["transcript"], { summarize: f.summarize, judge: async () => Promise.reject(new Error("timeout")), stateFor: () => null });
+    expect(noJudge.reports[0]).toMatchObject({ passed: 0, error: "judge call failed: timeout" });
+    expect(noJudge.reports[0]!.usage.summary.costUsd).toBe(0.01);
+  });
+
+  it("compares the arms against a noise margin", () => {
+    const r = (arm: NotesReport["arm"], passed: number): NotesReport => ({ name: "a", arm, stateFile: null, results: [], passed, total: 20, unsupported: [], usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "", summary: null, markdown: "" });
+    expect(compareArms([r("transcript", 16), r("state", 19)])).toMatchObject({ delta: -3, withinNoise: true });
+    expect(compareArms([r("transcript", 15), r("state", 19)])).toMatchObject({ delta: -4, withinNoise: false });
+    expect(compareArms([r("transcript", 15)])).toBeNull();
+  });
+
+  it("finds the newest stored run of a transcript and that eval's live cost", () => {
+    const dir = mkdtempSync(join(tmpdir(), "notes-eval-"));
+    for (const d of ["eval-long-60-2026-11-20T10-00-00-000Z-r1", "eval-long-60-2026-11-23T12-57-23-717Z-r1", "eval-long-120-2026-11-23T12-57-23-717Z-r1"]) {
+      mkdirSync(join(dir, d));
+      writeFileSync(join(dir, d, "state.json"), "{}");
+    }
+    writeFileSync(join(dir, "eval-2026-11-23T12-57-23-717Z.json"), JSON.stringify({ reports: [{ name: "long-60", run: 1, agentCostUsd: 0.47 }, { name: "long-120", run: 1, agentCostUsd: 0.97 }] }));
+    // "long-60" must not pick up "long-120"'s folder, and the newest stamp wins.
+    expect(findState(dir, "long-60")).toBe(join(dir, "eval-long-60-2026-11-23T12-57-23-717Z-r1", "state.json"));
+    expect(findState(dir, "quick-smoke")).toBeNull();
+    expect(findState(join(dir, "missing"), "long-60")).toBeNull();
+    expect(storedLiveCost(dir, ["long-60", "long-120"])).toBeCloseTo(1.44);
+    expect(storedLiveCost(dir, ["long-60", "quick-smoke"])).toBeNull();
+  });
+
+  it("plans a dry run: two calls per case and arm, priced from the request size, no model called", () => {
+    const cases = loadCases(ROOT, ["quick-smoke", "long-60"]);
+    const plan = planCalls(cases, ["transcript", "state"], { model: "anthropic/claude-sonnet-5-5", effort: "low" }, "anthropic/claude-sonnet-5-5", (name) => (name === "long-60" ? { file: "s", state: emptyState() } : null));
+    expect(plan.calls.map((c) => `${c.name}/${c.arm}/${c.role}`)).toEqual(["quick-smoke/transcript/summary", "quick-smoke/transcript/judge", "long-60/transcript/summary", "long-60/transcript/judge", "long-60/state/summary", "long-60/state/judge"]);
+    expect(plan.skipped).toEqual([{ name: "quick-smoke", arm: "state" }]);
+    const quick = plan.calls[0]!;
+    const long = plan.calls[2]!;
+    // An hour of transcript is several thousand tokens; four minutes is a few hundred. Sonnet input is $2 per million.
+    expect(long.inputTokens).toBeGreaterThan(6000);
+    expect(quick.inputTokens).toBeLessThan(2000);
+    expect(long.costUsd).toBeCloseTo((long.inputTokens * 2 + long.outputTokens * 10) / 1e6);
+    expect(planCalls(cases, ["transcript"], { model: "openai/some-new-model", effort: "low" }, "anthropic/claude-sonnet-5-5", () => null).calls[0]!.costUsd).toBeNull();
+  });
+});

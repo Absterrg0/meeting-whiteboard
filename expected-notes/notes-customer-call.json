@@ -1,0 +1,22 @@
+{
+  "transcript": "transcripts/notes-customer-call.jsonl",
+  "title": "Pilot review with the customer",
+  "date": "2026-11-12",
+  "checks": [
+    {"id": "ask-sso", "type": "llm", "desc": "Customer ask: single sign-on", "expect": "The notes record that the customer needs single sign-on (SAML or OIDC with Entra ID, no local accounts) because of an IT policy that starts in January."},
+    {"id": "ask-export", "type": "llm", "desc": "Customer ask: per-depot export", "expect": "The notes record that the customer needs the weekly delivery report as CSV split by depot, and that this does not exist today."},
+    {"id": "ask-bug", "type": "llm", "desc": "Customer ask: duplicate stops", "expect": "The notes record the bug where a delivery shows as two stops after the order's weight is corrected, that the vendor accepted it as their bug, and that the fix ships in next Tuesday's release."},
+    {"id": "asks-readable", "type": "llm", "desc": "Asks and commitments are easy to find", "expect": "A reader can tell apart what the customer asked for and what the vendor committed to, without reading the transcript."},
+    {"id": "dec-pilot", "type": "llm", "desc": "Pilot extended, with the reason", "expect": "A decision that the pilot is extended from 30 November to 14 December at no charge, with the reason that single sign-on and the bug fix have not landed yet, so the customer cannot judge it."},
+    {"id": "conditions", "type": "llm", "desc": "Conditions for signing", "expect": "The notes say the customer will not sign without a timeline for the per-depot export and a written answer on data residency (at least one of the two is stated as a condition for signing)."},
+    {"id": "open-residency", "type": "llm", "desc": "Log archive location is open", "expect": "Where the log archive is stored (inside the EU or not) is recorded as unknown or to be confirmed. The notes do not claim that all data stays in the EU."},
+    {"id": "price-not-agreed", "type": "llm", "desc": "The ballpark is not a price", "expect": "If the four thousand a month figure appears, it is marked as a rough figure and not a quote. It must not appear as an agreed price or a decision."},
+    {"id": "no-on-prem", "type": "llm", "desc": "On-premise is not an action", "expect": "On-premise installation is not offered. It must not appear as an action item, an open question or a commitment."},
+    {"id": "next-call", "type": "llm", "desc": "Next call on 3 December", "expect": "The notes say the next call is on 3 December."},
+    {"id": "act-metadata", "type": "action", "desc": "Bashir sends the metadata URL today", "task": "metadata", "owner": "Bashir", "due": "today"},
+    {"id": "act-sso", "type": "action", "desc": "Dov enables single sign-on by Monday", "task": "sso|sign-on|saml", "owner": "Dov", "due": "monday"},
+    {"id": "act-timeline", "type": "action", "desc": "Dov sends the export timeline by next Wednesday", "task": "timeline|export", "owner": "Dov", "due": "wednesday"},
+    {"id": "act-residency", "type": "action", "desc": "Maelle sends the written answer on data residency", "task": "residency|written answer|where the data", "owner": "Maelle|Dov"},
+    {"id": "md-no-agreed-price", "type": "notes_excludes", "desc": "No agreed price in the page", "pattern": "(agreed|decided)[^.\\n]{0,60}(4,?000|four thousand)"}
+  ]
+}

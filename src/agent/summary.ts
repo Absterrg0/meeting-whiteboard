@@ -6,7 +6,7 @@
  * item's owner must be someone who spoke or who was named, and its due date must have been said,
  * or the field is cleared. The markdown (summary.md) is rendered from the checked structure.
  */
-import { generateText, Output } from "ai";
+import { generateText, Output, type LanguageModel } from "ai";
 import { z } from "zod";
 import { toMarkdown } from "../core/render.js";
 import type { DocState, Utterance } from "../core/types.js";
@@ -142,18 +142,30 @@ function notesFor(state: DocState | null): string {
     .trim();
 }
 
+/** The system prompt and the user message of the summary call. */
+export function summaryRequest(config: SummaryConfig, input: SummaryInput): { system: string; prompt: string } {
+  const transcript = input.transcript.map((u) => `[${u.ts}] ${u.speaker}: ${u.text}`).join("\n");
+  return {
+    system: config.vocabulary ? `${SUMMARY_PROMPT}\n\n${config.vocabulary}` : SUMMARY_PROMPT,
+    prompt: [`<title>${input.title}</title>`, "", "<notes>", notesFor(input.state), "</notes>", "", "<transcript>", transcript, "</transcript>"].join("\n"),
+  };
+}
+
 export class Summarizer {
-  constructor(public config: SummaryConfig) {}
+  /** `model` replaces the provider's model (tests pass a mock). */
+  constructor(
+    public config: SummaryConfig,
+    private model?: LanguageModel,
+  ) {}
 
   async run(input: SummaryInput): Promise<SummaryResult> {
     const ref = parseModel(this.config.model);
     const usage = emptyUsage();
-    const transcript = input.transcript.map((u) => `[${u.ts}] ${u.speaker}: ${u.text}`).join("\n");
-    const system = this.config.vocabulary ? `${SUMMARY_PROMPT}\n\n${this.config.vocabulary}` : SUMMARY_PROMPT;
+    const req = summaryRequest(this.config, input);
     const res = await generateText({
-      model: languageModel(ref),
-      instructions: { role: "system", content: system },
-      prompt: [`<title>${input.title}</title>`, "", "<notes>", notesFor(input.state), "</notes>", "", "<transcript>", transcript, "</transcript>"].join("\n"),
+      model: this.model ?? languageModel(ref),
+      instructions: { role: "system", content: req.system },
+      prompt: req.prompt,
       output: Output.object({ schema: SummarySchema }),
       providerOptions: providerOptions(ref, this.config.effort),
       maxOutputTokens: 8000,

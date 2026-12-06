@@ -1,0 +1,23 @@
+{"time": "00:00:04", "speaker": "Tamsin", "text": "Morning. Lorcan is at the dentist until eleven, so let's go without him. Okello, you first."}
+{"time": "00:00:15", "speaker": "Okello", "text": "Yesterday I finished the retry logic for the invoice export, it's merged. Today I'm on the CSV column mapping. Not blocked."}
+{"time": "00:00:31", "speaker": "Tamsin", "text": "Is the mapping the thing the finance team asked about?"}
+{"time": "00:00:36", "speaker": "Okello", "text": "Yes. They want the tax column split in two. I'll have a build they can try by Thursday."}
+{"time": "00:00:47", "speaker": "Brigid", "text": "Mine's short. I spent yesterday on the flaky login test and it's still flaky. It fails about one run in ten on CI and never on my machine. Today I keep at it, but I'm blocked on the CI logs, I don't have access to the runner dashboard."}
+{"time": "00:01:12", "speaker": "Tamsin", "text": "Who can give you access?"}
+{"time": "00:01:15", "speaker": "Brigid", "text": "Lorcan owns the runners."}
+{"time": "00:01:19", "speaker": "Tamsin", "text": "OK. Lorcan should add Brigid to the runner dashboard when he's back. I'll message him after this."}
+{"time": "00:01:30", "speaker": "Yusra", "text": "I can pair with you on the test after lunch if it helps, I hit something like it in March."}
+{"time": "00:01:37", "speaker": "Brigid", "text": "Yes please."}
+{"time": "00:01:40", "speaker": "Yusra", "text": "My update: the onboarding email copy is done and it's with legal. Today I start the settings page redesign. One thing, I need the final plan names before I can finish the pricing table, and nobody has told me whether the middle plan is called Team or Plus."}
+{"time": "00:02:05", "speaker": "Tamsin", "text": "That's not decided. Marketing meets on Wednesday. I'll ask them and tell you tomorrow."}
+{"time": "00:02:14", "speaker": "Yusra", "text": "Fine. Until then I'll leave a placeholder."}
+{"time": "00:02:18", "speaker": "Tamsin", "text": "Mine: I reviewed the Q1 roadmap draft yesterday, and today I'm in interviews most of the afternoon. About the release. We planned to ship 4.2 on Friday. With the login test flaky I don't want to ship on a Friday."}
+{"time": "00:02:40", "speaker": "Okello", "text": "Agreed. If it breaks we'd be fixing it on the weekend."}
+{"time": "00:02:45", "speaker": "Brigid", "text": "Monday is better for me too."}
+{"time": "00:02:48", "speaker": "Tamsin", "text": "Then 4.2 moves to next Monday. Okello, can you update the release calendar?"}
+{"time": "00:02:55", "speaker": "Okello", "text": "Will do, today."}
+{"time": "00:02:58", "speaker": "Yusra", "text": "Should we tell support the date moved?"}
+{"time": "00:03:02", "speaker": "Tamsin", "text": "Good point, yes. Somebody should write that note to support, we can sort out who later."}
+{"time": "00:03:10", "speaker": "Brigid", "text": "Did anyone watch the match last night?"}
+{"time": "00:03:13", "speaker": "Okello", "text": "Don't. I lost a bet."}
+{"time": "00:03:17", "speaker": "Tamsin", "text": "OK, that's it. Thanks all."}

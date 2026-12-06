@@ -1,0 +1,23 @@
+{
+  "transcript": "final-test/unseen-meeting.txt",
+  "title": "Video transcoding pipeline",
+  "checks": [
+    {"id": "dec-s3", "type": "llm", "desc": "S3 for sources and outputs", "expect": "A decision to keep sources and outputs in the existing S3 bucket under separate prefixes with access split by role. A shared NFS volume is not the outcome; if it is mentioned, it is as a rejected option."},
+    {"id": "dec-ledger-outbox", "type": "llm", "desc": "Postgres ledger and outbox", "expect": "Postgres is the authoritative job ledger, and new jobs are published to the queue through a transactional outbox (job row and outbox row in one transaction)."},
+    {"id": "dec-sqs", "type": "llm", "desc": "Standard SQS queue", "expect": "The queue is a standard SQS queue. Redis Streams and FIFO SQS are not the outcome; if mentioned, they are rejected options, with a reason for at least one of them."},
+    {"id": "dec-lease", "type": "llm", "desc": "Two-minute lease", "expect": "The worker lease is two minutes, renewed every 30 seconds. Ten minutes is not presented as the current value."},
+    {"id": "dec-retries", "type": "llm", "desc": "Retry policy", "expect": "A failed transcode is retried twice after the first attempt (three attempts in total), each under a fresh attempt prefix; after the third failure the job fails for good."},
+    {"id": "dec-limits", "type": "llm", "desc": "Size limits", "expect": "The maximum source size is 400 GB per shoot and each worker gets 512 GB of local scratch. 90 GB or 240 GB are not presented as limits."},
+    {"id": "dec-codec", "type": "llm", "desc": "H.264 first", "expect": "The first release uses H.264 with three HLS renditions. AV1 is left for later evaluation and is not the first-release codec."},
+    {"id": "dec-publish-all", "type": "llm", "desc": "Publish only complete outputs", "expect": "The master playlist is published only after all three renditions pass validation; partial sets are not published."},
+    {"id": "open-log-retention", "type": "llm", "desc": "Error-log retention is open", "expect": "How long error logs may be kept is an open question for legal. No retention period is stated as decided."},
+    {"id": "open-alert-threshold", "type": "llm", "desc": "Alert threshold is open", "expect": "The queue-age alert threshold is left open until the pilot has traffic data. No threshold value is stated as decided."},
+    {"id": "open-capacity", "type": "llm", "desc": "Spot or reserved is open", "expect": "The choice between spot instances and reserved GPU capacity is left open until after the pilot."},
+    {"id": "tentative-pilot-workers", "type": "llm", "desc": "Pilot workers are for now", "expect": "Using the two existing GPU workers for the pilot is recorded as a for-now or provisional arrangement, not as the long-term capacity plan."},
+    {"id": "act-ishan", "type": "action", "desc": "Ishan: outbox publisher by Wednesday", "task": "outbox|publisher|lease|replay", "owner": "Ishan", "due": "wednesday"},
+    {"id": "act-jo", "type": "action", "desc": "Jo: failure-code mapping by Thursday", "task": "failure|exit|retry table|mapping|code", "owner": "Jo", "due": "thursday"},
+    {"id": "act-celeste", "type": "action", "desc": "Celeste: GPU cost data by Friday", "task": "cost|capacity|finance", "owner": "Celeste", "due": "friday"},
+    {"id": "act-mara", "type": "action", "desc": "Mara: ask legal by Friday", "task": "legal|retention", "owner": "Mara", "due": "friday"},
+    {"id": "no-small-talk", "type": "llm", "desc": "Small talk ignored", "expect": "Nothing about the cold room, the thermostat or gloves appears."}
+  ]
+}

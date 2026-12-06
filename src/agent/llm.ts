@@ -107,6 +107,12 @@ export function setPrice(spec: string, price: [number, number, number, number]) 
   PRICES[parseModel(spec).spec] = price;
 }
 
+/** What a call of this size would cost at list price with no caching, or null for a model without a known price. */
+export function estimateCostUsd(spec: string, inputTokens: number, outputTokens: number): number | null {
+  const p = PRICES[parseModel(spec).spec];
+  return p ? (inputTokens * p[0] + outputTokens * p[1]) / 1e6 : null;
+}
+
 interface SdkUsage {
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;

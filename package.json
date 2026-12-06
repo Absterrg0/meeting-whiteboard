@@ -10,6 +10,7 @@
     "start": "pnpm build && tsx src/server.ts",
     "replay": "tsx src/cli.ts",
     "eval": "tsx src/eval.ts",
+    "eval:notes": "tsx src/eval-notes.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p web/tsconfig.json",
     "live:demo": "tsx scripts/live-audio-demo.ts",
