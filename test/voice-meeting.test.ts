@@ -45,6 +45,7 @@ function setup(opts: { root?: string; config?: Partial<MeetingConfig>; agent?: b
       return a;
     },
     agentNote: opts.agent ? null : "no API key (test)",
+    defaultDoc: "live",
     log: () => {},
     maxConcurrent: 2,
     now: () => clock.ms,

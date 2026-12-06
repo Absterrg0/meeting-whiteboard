@@ -68,6 +68,11 @@ export interface PublishInfo {
   docModel: string | null;
   /** The transcription model (ASR_MODEL). */
   asrModel: string | null;
+  /**
+   * Whether the published summary.json keeps each action item's `ownerId` (the owner's Discord
+   * user id), the one place an id is published. Default true; false publishes null there.
+   */
+  ownerIds?: boolean;
 }
 
 /** A meeting's files by their path relative to the meeting directory (as in the sink). */
@@ -200,7 +205,28 @@ export function publicFiles(kind: PublishKind, src: PublishSource, info: Publish
     if (summaryMd) files.push({ path: "summary.md", data: summaryMd });
     if (summaryMd && summaryJson) files.push({ path: "summary.json", data: JSON.stringify(summaryJson) + "\n" });
   }
-  return files.map((f) => ({ path: f.path, data: redact(String(f.data)) }));
+  return files.map((f) => {
+    const data = redact(String(f.data));
+    return { path: f.path, data: f.path === "summary.json" && summaryJson ? publicSummaryJson(data, summaryJson, info.ownerIds === false ? [] : Object.keys(m.speakers)) : data };
+  });
+}
+
+/**
+ * summary.json after redaction, with each action item's `ownerId` put back when it is one of
+ * `allowed` (the meeting's speakers) and null otherwise. Readers ping the owner with it, which a
+ * name cannot do reliably. It is the only id that is published, and only there: an id quoted in
+ * the text of the notes stays redacted.
+ */
+function publicSummaryJson(redacted: string, original: object, allowed: string[]): string {
+  const out = parseJson<{ actionItems?: { ownerId?: unknown }[] }>(redacted);
+  const ids = ((original as { actionItems?: { ownerId?: unknown }[] }).actionItems ?? []).map((a) => a?.ownerId);
+  if (!out || !Array.isArray(out.actionItems)) return redacted;
+  out.actionItems.forEach((a, i) => {
+    if (!a || typeof a !== "object" || !("ownerId" in a)) return;
+    const id = ids[i];
+    a.ownerId = typeof id === "string" && allowed.includes(id) ? id : null;
+  });
+  return JSON.stringify(out) + "\n";
 }
 
 // ---------- the live view ----------

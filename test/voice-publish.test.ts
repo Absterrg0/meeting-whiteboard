@@ -133,10 +133,14 @@ describe("what gets published", () => {
     expect(meta.usage).toEqual({ costUsd: 0.055, calls: 11, inputTokens: 20500, outputTokens: 3200, cacheReadTokens: 0, cacheWriteTokens: 0 });
     const summary = JSON.parse(text(files.find((f) => f.path === "summary.json")!));
     expect(summary.tldr).toMatch(/private GitHub repo/);
-    expect(summary.actionItems).toEqual([{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday" }]);
+    expect(summary.actionItems).toEqual([
+      { task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday", dueDate: "2026-12-11", committed: true, evidence: { ts: "00:01:50", speaker: "Meera", quote: "I'll check the Vercel deploy limits by Friday" } },
+    ]);
+    expect(summary.decisions).toEqual(["Keep the notes in a private GitHub repo, with Vercel building a static page per meeting."]);
+    expect(summary.decisionDetails[0]).toMatchObject({ reason: "People can open a page from Discord without an account.", evidence: { ts: "00:01:06", speaker: "Meera" } });
     const md = text(files.find((f) => f.path === "summary.md")!);
     expect(md).toContain("## TL;DR");
-    expect(md).toContain("- [ ] **Meera**: Check the Vercel deploy limits (due Friday)");
+    expect(md).toContain("- [ ] **Meera**: Check the Vercel deploy limits (due Friday, 2026-12-11) `00:01:50`");
     // Per-role usage stays on the server (GET /meetings/:id); the page only gets the total.
     expect(files.map(text).join("\n")).not.toContain("byRole");
   });
@@ -395,6 +399,7 @@ function managerWith(publishing: MeetingPublishing | null, root = mkdtempSync(jo
     },
     agent: () => null,
     agentNote: "no API key (test)",
+    defaultDoc: "live",
     log: () => {},
     maxConcurrent: 2,
     now: () => clock.ms,

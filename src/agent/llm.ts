@@ -35,7 +35,15 @@ export function parseModel(spec: string): ModelRef {
   throw new Error(`cannot tell the provider of model '${spec}'; write it as anthropic/<id> or openai/<id>`);
 }
 
+let modelFactory: ((ref: ModelRef) => LanguageModel) | null = null;
+
+/** Tests put mock models in place of the providers'; null restores the providers. */
+export function setModelFactory(factory: ((ref: ModelRef) => LanguageModel) | null) {
+  modelFactory = factory;
+}
+
 export function languageModel(ref: ModelRef): LanguageModel {
+  if (modelFactory) return modelFactory(ref);
   return ref.provider === "anthropic" ? anthropic(ref.id) : openai(ref.id);
 }
 
@@ -51,20 +59,20 @@ export function hasKey(ref: ModelRef): boolean {
  * thinking blocks are bound to that exact prefix). `drop_block` is only a safety net:
  * if a prefix ever differs, stale thinking is dropped instead of failing the request.
  * OpenAI: reasoning effort; prefix caching is automatic.
+ *
+ * `cache: false` is for a one-off call (the summary, a review pass, an editor run, a judge):
+ * nothing reads its request again within the cache's lifetime, so writing it to the cache only
+ * adds the write premium (25% of the input price). A breakpoint on a constant system prompt
+ * (CACHE_BREAKPOINT) still works without it.
  */
-export function providerOptions(ref: ModelRef, effort: Effort, opts: { fastThinking?: boolean } = {}): ProviderOptions {
+export function providerOptions(ref: ModelRef, effort: Effort, opts: { fastThinking?: boolean; cache?: boolean } = {}): ProviderOptions {
   if (ref.provider === "anthropic") {
+    const cache: Record<string, JSONValue> = opts.cache === false ? {} : { cacheControl: { type: "ephemeral" } };
     // Sonnet 5.5's lightest mode: no upfront thinking, only short notes between tool calls.
     if (opts.fastThinking && ref.id === "claude-sonnet-5-5" && effort !== "high") {
-      return { anthropic: { effort, thinking: { type: "between_tools" }, cacheControl: { type: "ephemeral" } } };
+      return { anthropic: { effort, thinking: { type: "between_tools" }, ...cache } };
     }
-    return {
-      anthropic: {
-        effort,
-        thinking: { type: "adaptive", blockBinding: { prefixMismatchBehavior: "drop_block" } },
-        cacheControl: { type: "ephemeral" },
-      },
-    };
+    return { anthropic: { effort, thinking: { type: "adaptive", blockBinding: { prefixMismatchBehavior: "drop_block" } }, ...cache } };
   }
   return { openai: { reasoningEffort: effort } };
 }
@@ -81,6 +89,8 @@ export interface Usage {
   cacheWriteTokens: number;
   calls: number;
   costUsd: number;
+  /** Output tokens spent thinking (part of outputTokens), when the provider reports them. */
+  thinkingTokens?: number;
   /** True when a model without a known price was used (cost is then a lower bound). */
   unpriced?: boolean;
 }
@@ -107,10 +117,17 @@ export function setPrice(spec: string, price: [number, number, number, number]) 
   PRICES[parseModel(spec).spec] = price;
 }
 
+/** What a call of this size would cost at list price with no caching, or null for a model without a known price. */
+export function estimateCostUsd(spec: string, inputTokens: number, outputTokens: number): number | null {
+  const p = PRICES[parseModel(spec).spec];
+  return p ? (inputTokens * p[0] + outputTokens * p[1]) / 1e6 : null;
+}
+
 interface SdkUsage {
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;
   inputTokenDetails?: { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined; noCacheTokens?: number | undefined };
+  outputTokenDetails?: { reasoningTokens?: number | undefined };
 }
 
 /** Adds one model call's usage (AI SDK shape) to a running total. */
@@ -126,6 +143,8 @@ export function addUsage(total: Usage, u: SdkUsage | undefined, ref: ModelRef, c
   total.cacheWriteTokens += cw;
   total.outputTokens += out;
   total.calls += calls;
+  const thinking = u.outputTokenDetails?.reasoningTokens;
+  if (thinking !== undefined) total.thinkingTokens = (total.thinkingTokens ?? 0) + thinking;
   const p = PRICES[ref.spec];
   if (!p) {
     total.unpriced = true;
@@ -142,6 +161,7 @@ export function mergeUsage(a: Usage, b: Usage): Usage {
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
     calls: a.calls + b.calls,
     costUsd: a.costUsd + b.costUsd,
+    ...(a.thinkingTokens !== undefined || b.thinkingTokens !== undefined ? { thinkingTokens: (a.thinkingTokens ?? 0) + (b.thinkingTokens ?? 0) } : {}),
     ...(a.unpriced || b.unpriced ? { unpriced: true } : {}),
   };
 }

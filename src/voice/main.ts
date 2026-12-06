@@ -8,18 +8,16 @@
 import "dotenv/config";
 import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
-import { configFromEnv, MeetingAgent } from "../agent/index.js";
-import { hasKey, parseModel } from "../agent/llm.js";
-import { Summarizer, summaryConfigFromEnv } from "../agent/summary.js";
-import { loadVocabulary, vocabularyPrompt } from "../agent/vocab.js";
+import { configFromEnv } from "../agent/index.js";
 import { createApi } from "./api.js";
 import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { DiscordGateway } from "./discord.js";
 import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
-import { DEFAULT_MEETING_CONFIG, type Logger } from "./meeting.js";
+import { DEFAULT_MEETING_CONFIG, finalAsrMode, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
 import { Publisher, shareUrl, type MeetingPublishing } from "./publish.js";
+import { agentSetup, liveSchedule } from "./setup.js";
 import { LocalDirSink } from "./sink.js";
 
 const env = process.env;
@@ -54,27 +52,8 @@ function publishingSetup(dataDir: string, docModel: string | null): { publishing
   return {
     publisher,
     baseUrl,
-    publishing: { publisher, shareUrl: (slug) => shareUrl(baseUrl, slug), info: { docModel, asrModel: env.ASR_MODEL?.trim() || "large-v3-turbo" } },
+    publishing: { publisher, shareUrl: (slug) => shareUrl(baseUrl, slug), info: { docModel, asrModel: env.ASR_MODEL?.trim() || "large-v3-turbo", ownerIds: !/^(off|0|false|no)$/i.test(env.PUBLISH_OWNER_IDS?.trim() ?? "") } },
   };
-}
-
-/**
- * The agent for the doc, or why there is none (the service then keeps transcripts only), and the
- * end-of-meeting summarizer (SUMMARY_MODEL; off without a key for its provider). Both get the
- * team vocabulary (VOCAB and ASR_VOCAB_FILE) as canonical spellings.
- */
-function agentSetup(): { make: () => MeetingAgent | null; note: string | null; summarizer: Summarizer | null; vocabTerms: number } {
-  const entries = loadVocabulary(env, resolve("config/vocabulary.txt"));
-  const vocabulary = vocabularyPrompt(entries);
-  if (env.VOICE_DOC === "off") return { make: () => null, note: "VOICE_DOC=off", summarizer: null, vocabTerms: entries.length };
-  // .env.example's placeholder ("sk-ant-...") is not a key.
-  for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]?.endsWith("...")) delete env[k];
-  const config = configFromEnv({ vocabulary });
-  const missing = [config.model, config.editorModel, config.reviewModel].map((m) => parseModel(m)).filter((m) => !hasKey(m));
-  if (missing.length) return { make: () => null, note: `no API key for ${[...new Set(missing.map((m) => m.provider))].join(", ")} (set ANTHROPIC_API_KEY or choose MODEL)`, summarizer: null, vocabTerms: entries.length };
-  const sc = summaryConfigFromEnv(vocabulary);
-  const summarizer = env.SUMMARY_MODEL === "off" || !hasKey(parseModel(sc.model)) ? null : new Summarizer(sc);
-  return { make: () => new MeetingAgent(configFromEnv({ vocabulary })), note: null, summarizer, vocabTerms: entries.length };
 }
 
 async function main() {
@@ -120,9 +99,10 @@ async function main() {
   const policy = policyFromEnv(env);
   if (!policy.guildId) log("warn", "DISCORD_GUILD_ID is not set: any guild Kakashi is in can be recorded");
 
-  const agent = agentSetup();
-  if (agent.note) log("warn", `doc agent off: ${agent.note}. Transcripts are still recorded.`);
-  else log("info", `doc agent: ${configFromEnv().model}, editor ${configFromEnv().editorModel}; summary ${agent.summarizer ? agent.summarizer.config.model : "off"}; vocabulary ${agent.vocabTerms} terms`);
+  const agent = agentSetup(env, (m) => log("warn", m));
+  log(agent.summarizer ? "info" : "warn", agent.summarizer ? `notes after the call: ${agent.summarizer.config.model} (${agent.summarizer.config.effort}), fallback ${agent.summaryFallback ?? "none"}; vocabulary ${agent.vocabTerms} terms` : "notes after the call are off: no API key for SUMMARY_MODEL, or SUMMARY_MODEL=off. Transcripts are still recorded.");
+  if (agent.note) log(agent.defaultDoc === "live" ? "warn" : "info", `live doc unavailable: ${agent.note}`);
+  else log("info", `live doc: ${agent.defaultDoc === "live" ? "on for every meeting (VOICE_DOC=live)" : 'only for meetings started with doc: "live"'}; scribe ${configFromEnv().model}, editor ${configFromEnv().editorModel}`);
   const liveSecret = env.LIVE_SECRET?.trim() ?? "";
   if (liveSecret && liveSecret.length < 24) log("warn", "LIVE_SECRET is short; use 32+ random characters (openssl rand -hex 32)");
   if (liveSecret && liveSecret === secret) log("warn", "LIVE_SECRET equals MEETING_SECRET; use a separate secret so the site cannot start or stop meetings");
@@ -144,7 +124,8 @@ async function main() {
     },
     agent: agent.make,
     agentNote: agent.note,
-    summarize: agent.summarizer ? (input) => agent.summarizer!.run(input) : null,
+    defaultDoc: agent.defaultDoc,
+    summarize: agent.summarize,
     checkChannel: async (guildId, channelId) => {
       const why = checkStatic(policy, guildId, channelId);
       if (why || !gateway) return why;
@@ -162,6 +143,8 @@ async function main() {
       emptyTimeoutMs: num("EMPTY_TIMEOUT_SECONDS", 120) * 1000,
       maxDurationMs: num("MAX_MEETING_HOURS", 4) * 3600_000,
       sinkAudio: env.SINK_AUDIO !== "0",
+      finalAsr: finalAsrMode(env.FINAL_ASR),
+      schedule: liveSchedule(env),
     },
   });
 
@@ -204,9 +187,10 @@ async function main() {
           resumedAt: iso(gateway?.liveness.resumedAt),
         },
         keepalive: keepalive.status(),
+        // enabled: a meeting can get the live doc. default: what a meeting gets when its start request does not say.
         doc: agent.note
-          ? { enabled: false, note: agent.note }
-          : { enabled: true, model: configFromEnv().model, editorModel: configFromEnv().editorModel, summaryModel: agent.summarizer?.config.model ?? null, vocabularyTerms: agent.vocabTerms },
+          ? { enabled: false, default: agent.defaultDoc, note: agent.note, summaryModel: agent.summarizer?.config.model ?? null, vocabularyTerms: agent.vocabTerms }
+          : { enabled: true, default: agent.defaultDoc, model: configFromEnv().model, editorModel: configFromEnv().editorModel, summaryModel: agent.summarizer?.config.model ?? null, vocabularyTerms: agent.vocabTerms },
         live: { enabled: !!liveSecret && liveSecret !== secret },
         meetings: manager.active().map((m) => ({ id: m.id, status: m.status })),
         sink: { kind: sink.kind, location: sink.location },

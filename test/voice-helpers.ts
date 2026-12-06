@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { emptyUsage, type AgentRuntime, type StepInput, type StepResult } from "../src/agent/index.js";
+import { groundSummary, summaryContext, summaryMarkdown, type SummaryDraft, type SummaryInput, type SummaryResult } from "../src/agent/summary.js";
 import type { AsrApi, FinalJobView, FinalLine, FinalTrack, UtteranceResult } from "../src/voice/asrClient.js";
 
 /** Mean absolute sample value of 16-bit PCM. */
@@ -26,7 +27,13 @@ export function frame(lvl: number): Buffer {
 export class FakeAsr implements AsrApi {
   utterances = 0;
   finalTracks: FinalTrack[] = [];
+  /** How many transcription jobs were started after a call. */
+  finalStarts = 0;
   fail = false;
+  /** The final transcription job ends in an error (the worker restarted and lost it). */
+  failFinal = false;
+  /** What the final pass hears, by loudness (1000, 2000, ...); default "final level <n>". */
+  finalText: Record<number, string> = {};
   private jobs = new Map<string, FinalJobView>();
 
   async utterance(pcm: Buffer): Promise<UtteranceResult> {
@@ -39,16 +46,19 @@ export class FakeAsr implements AsrApi {
 
   async startFinal(tracks: FinalTrack[]): Promise<string> {
     this.finalTracks = tracks;
+    this.finalStarts++;
     const lines: FinalLine[] = [];
     for (const t of tracks) {
       t.utterances.forEach((u, i) => {
         const buf = readFileSync(u.path).subarray(u.offset, u.offset + u.bytes);
         const speech = speechOnly(buf);
-        lines.push({ speaker: t.speaker, utt: i, start: u.start, end: u.start + buf.length / 32000, text: `final level ${Math.round(level(speech) / 100) * 100}`, language: "en" });
+        const lvl = Math.round(level(speech) / 100) * 100;
+        lines.push({ speaker: t.speaker, utt: i, start: u.start, end: u.start + buf.length / 32000, text: this.finalText[lvl] ?? `final level ${lvl}`, language: "en" });
       });
     }
     const id = `job${this.jobs.size + 1}`;
-    this.jobs.set(id, { id, status: "done", progress: 1, lines: lines.sort((a, b) => a.start - b.start) });
+    if (this.failFinal) this.jobs.set(id, { id, status: "error", progress: 0.4, error: "unknown job (worker restarted)" });
+    else this.jobs.set(id, { id, status: "done", progress: 1, lines: lines.sort((a, b) => a.start - b.start) });
     return id;
   }
 
@@ -94,4 +104,33 @@ export function recordingAgent(): AgentRuntime & { calls: number } {
     },
   };
   return agent;
+}
+
+/**
+ * Stands in for the notes model: a fixed draft whose decision cites the first transcript line and
+ * whose action item is owned by `owner` and cites that speaker's last line (or the last line). The
+ * draft goes through the real checks (groundSummary), so the result has the shape the service stores.
+ */
+export function fakeNotes(input: SummaryInput, opts: { model?: string; owner?: string | null; draft?: Partial<SummaryDraft> } = {}): SummaryResult {
+  const first = input.transcript[0];
+  const owner = opts.owner === undefined ? (input.transcript.at(-1)?.speaker ?? null) : opts.owner;
+  const theirs = input.transcript.filter((u) => u.speaker === owner).at(-1) ?? input.transcript.at(-1);
+  const cite = (u: SummaryInput["transcript"][number] | undefined) => ({ ts: u?.ts ?? "00:00:00", quote: u?.text ?? "nothing was said" });
+  const draft: SummaryDraft = {
+    kind: "planning",
+    topics: [{ heading: "Release", points: ["4.2 ships on Monday."] }],
+    decisions: [{ text: "Ship 4.2 on Monday.", reason: { text: "The login test is flaky.", evidence: cite(first) }, status: "firm", rejected: ["Friday: a break would be fixed on the weekend"], evidence: cite(first) }],
+    actionItems: [{ task: "Update the release calendar", owner, due: null, dueSaid: null, evidence: cite(theirs) }],
+    declined: [],
+    openQuestions: [],
+    tldr: "The release moves to Monday.",
+    ...opts.draft,
+  };
+  const summary = groundSummary(draft, input.transcript, summaryContext(input));
+  return {
+    summary,
+    markdown: summaryMarkdown(input.title, summary),
+    usage: { ...emptyUsage(), calls: 1, costUsd: 0.02, inputTokens: 3000, outputTokens: 900 },
+    model: opts.model ?? "anthropic/claude-sonnet-5-5",
+  };
 }

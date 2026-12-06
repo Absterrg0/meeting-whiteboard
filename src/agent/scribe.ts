@@ -299,8 +299,9 @@ export class Scribe {
         instructions: { role: "system", content: this.system, providerOptions: CACHE_BREAKPOINT },
         messages,
         tools: this.toolSet(),
+        // A review pass is a one-off request: only the live conversation is written to the cache.
         providerOptions: review
-          ? providerOptions(ref, this.config.reviewEffort ?? this.config.effort)
+          ? providerOptions(ref, this.config.reviewEffort ?? this.config.effort, { cache: false })
           : providerOptions(ref, this.config.effort, { fastThinking: this.config.fastThinking }),
         maxOutputTokens: 16000,
         abortSignal: input.signal,

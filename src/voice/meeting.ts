@@ -15,18 +15,19 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emptyUsage, mergeUsage, type AgentRuntime, type Usage } from "../agent/index.js";
-import type { SummaryInput, SummaryResult } from "../agent/summary.js";
+import type { Summarize, SummaryResult } from "../agent/summary.js";
 import { toMermaid } from "../core/render.js";
 import { formatTs, type ChangeEvent, type DocState, type Utterance } from "../core/types.js";
-import { MeetingSession, runFinalCorrection, runHeadless } from "../session.js";
+import { MeetingSession, runFinalCorrection, runHeadless, type SchedulePolicy } from "../session.js";
 import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
-import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind } from "./publish.js";
+import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind, type PublishSource } from "./publish.js";
 import type { PublicLive } from "./publicTypes.js";
+import { knownSpeakers, withOwnerIds } from "./owners.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
-import { USAGE_ROLES, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
+import { USAGE_ROLES, type DocMode, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
 
 export interface MeetingConfig {
   checkpointMs: number;
@@ -39,6 +40,25 @@ export interface MeetingConfig {
   finalPollMs: number;
   /** Put audio in the sink (a git sink may not want it). */
   sinkAudio: boolean;
+  /**
+   * What is transcribed again after the call. "full": every stored utterance, and the result
+   * replaces the live lines. "gaps": only the utterances that have no live line (live
+   * transcription failed, or the service restarted before it got to them); the live lines stand.
+   */
+  finalAsr: FinalAsrMode;
+  /**
+   * When the live doc's model calls run, for a meeting that has the live doc: overrides of the
+   * session's defaults (src/session.ts DEFAULT_SCHEDULE). A longer debounce gives the scribe
+   * several lines per turn, and so fewer turns.
+   */
+  schedule?: Partial<SchedulePolicy>;
+}
+
+export type FinalAsrMode = "full" | "gaps";
+
+/** FINAL_ASR: "gaps" transcribes only what the live pass missed; anything else is the full pass. */
+export function finalAsrMode(v: string | undefined): FinalAsrMode {
+  return v?.trim().toLowerCase() === "gaps" ? "gaps" : "full";
 }
 
 export const DEFAULT_MEETING_CONFIG: MeetingConfig = {
@@ -50,6 +70,7 @@ export const DEFAULT_MEETING_CONFIG: MeetingConfig = {
   liveConcurrency: 2,
   finalPollMs: 2000,
   sinkAudio: true,
+  finalAsr: "full",
 };
 
 export type Logger = (level: "info" | "warn" | "error", message: string) => void;
@@ -75,9 +96,9 @@ export interface MeetingDeps {
   sink: MeetingSink;
   asr: AsrApi;
   source: VoiceSource;
-  /** A fresh agent for the live doc and one for the final rebuild; null = transcript only. */
+  /** A fresh agent for the live doc and one for the final rebuild; null = none can be made. Only called for meetings with doc "live". */
   agent: () => AgentRuntime | null;
-  /** Why there is no agent (shown in the status and outputs). */
+  /** Why no agent can be made (shown in the status and outputs). */
   agentNote: string | null;
   config: MeetingConfig;
   log: Logger;
@@ -88,10 +109,13 @@ export interface MeetingDeps {
    */
   rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime, live: LiveRecord) => Promise<RebuildResult>;
   /** Writes the end-of-meeting summary; null or absent = no summary. */
-  summarize?: ((input: SummaryInput) => Promise<SummaryResult>) | null;
+  summarize?: Summarize | null;
   /** Push the start page and the final notes to the meetings repo; null or absent = off. */
   publishing?: MeetingPublishing | null;
 }
+
+/** docNote of a meeting that ran without the live doc. */
+export const DOC_OFF_NOTE = "the live doc was off for this meeting; the notes are in the summary";
 
 /** An agent that never calls a model: the transcript is kept, the doc stays empty. */
 export const TRANSCRIPT_ONLY: AgentRuntime = {
@@ -106,7 +130,7 @@ function jsonl<T>(text: string): T[] {
     .map((l) => JSON.parse(l) as T);
 }
 
-export function newManifest(id: string, guildId: string, channelId: string, requestedBy: string, startedAt: Date, dir: string): MeetingManifest {
+export function newManifest(id: string, guildId: string, channelId: string, requestedBy: string, startedAt: Date, dir: string, doc: DocMode = "off"): MeetingManifest {
   return {
     version: 1,
     id,
@@ -115,6 +139,7 @@ export function newManifest(id: string, guildId: string, channelId: string, requ
     guildId,
     channelId,
     requestedBy,
+    doc,
     title: `Discord call ${startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC`,
     status: "joining",
     startedAt: startedAt.toISOString(),
@@ -143,6 +168,7 @@ function outputsFor(dir: string): MeetingOutputs {
     diagram: null,
     summary: null,
     summaryJson: null,
+    summaryError: null,
     docNote: null,
   };
 }
@@ -158,6 +184,61 @@ function addRoles(into: Record<UsageRole, Usage>, add: Partial<Record<string, Us
     const r = (USAGE_ROLES as readonly string[]).includes(role) ? (role as UsageRole) : "review";
     into[r] = mergeUsage(into[r], u);
   }
+}
+
+/** A manifest's usage with one more role's spend added (for a meeting that is not loaded). */
+export function withUsage(usage: MeetingUsage | undefined, role: UsageRole, add: Usage): MeetingUsage {
+  const byRole = emptyRoles();
+  addRoles(byRole, usage?.byRole);
+  addRoles(byRole, { [role]: add });
+  let total = emptyUsage();
+  for (const r of USAGE_ROLES) total = mergeUsage(total, byRole[r]);
+  for (const r of USAGE_ROLES) byRole[r] = round6(byRole[r]);
+  return { byRole, total: round6(total) };
+}
+
+export const SUMMARY_FILES = { md: "final/summary.md", json: "final/summary.json" } as const;
+
+/**
+ * The summary of a meeting from its stored files (the working directory or a checkpoint): the
+ * final transcript, else the live lines, and the final doc state when there is one. One notes
+ * call. Returns the two files to store, or null when nothing was said. Throws when the call fails.
+ */
+export async function summarizeStored(src: PublishSource, summarize: Summarize): Promise<{ result: SummaryResult; files: SinkFile[] } | null> {
+  const lines = jsonl<LiveLine>(src.read("final/transcript.jsonl") ?? src.read("transcript.jsonl") ?? "");
+  if (!lines.length) return null;
+  let state: DocState | null = null;
+  try {
+    const raw = src.read("final/state.json");
+    state = raw ? (JSON.parse(raw) as DocState) : null;
+  } catch {
+    state = null;
+  }
+  const m = src.manifest;
+  const title = state?.meeting.title?.trim() || m.title;
+  const attendees: string[] = [];
+  for (const l of lines) if (!attendees.includes(l.speaker)) attendees.push(l.speaker);
+  // "final": every utterance was transcribed again. "gaps": the live lines, plus the ones the live pass missed. "live": the pass after the call failed.
+  const source = m.final?.source ?? "final";
+  const result = await summarize({
+    title,
+    transcript: lines.map((l, idx) => toUtterance(l, idx)),
+    state,
+    startedAt: m.startedAt,
+    ...(m.endedAt ? { durationSec: Math.max(0, Math.round((Date.parse(m.endedAt) - Date.parse(m.startedAt)) / 1000)) } : {}),
+    attendees,
+    // The pass after the call picks up what failed live, so a line is only missing when that pass failed too.
+    coverage: { lines: lines.length, failedUtterances: source === "live" ? (m.liveFailures ?? 0) : 0, transcript: source === "final" ? "final" : "live" },
+  });
+  // Who each owner is as a Discord user, for readers that ping people. Only in the JSON: the page as text has names.
+  result.summary = { ...result.summary, actionItems: withOwnerIds(result.summary.actionItems, knownSpeakers(m.speakers)) };
+  return {
+    result,
+    files: [
+      { path: SUMMARY_FILES.md, data: result.markdown },
+      { path: SUMMARY_FILES.json, data: JSON.stringify({ model: result.model, ...result.summary }, null, 2) },
+    ],
+  };
 }
 
 function round6(u: Usage): Usage {
@@ -242,9 +323,19 @@ export class Meeting {
     });
   }
 
+  /** Manifests from before the choice existed had the live doc. */
+  docMode(): DocMode {
+    return this.manifest.doc ?? "live";
+  }
+
+  /** The doc agent for a meeting with the live doc; null when it is off or no agent can be made. */
+  private docAgent(): AgentRuntime | null {
+    return this.docMode() === "live" ? this.deps.agent() : null;
+  }
+
   private newSession(): MeetingSession {
-    const agent = this.deps.agent() ?? TRANSCRIPT_ONLY;
-    const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false });
+    const agent = this.docAgent() ?? TRANSCRIPT_ONLY;
+    const s = new MeetingSession({ id: this.manifest.id, outDir: this.deps.meetingsDir, title: this.manifest.title, agent, reviewOnFinish: false, ...(this.deps.config.schedule ? { schedule: this.deps.config.schedule } : {}) });
     s.on("error", () => {});
     return s;
   }
@@ -445,9 +536,7 @@ export class Meeting {
 
   /** The label a user's lines get: display name, made unique if two people share it. */
   speakerLabel(userId: string): string {
-    const name = this.manifest.speakers[userId]?.name ?? `User ${userId.slice(-4)}`;
-    const clash = Object.entries(this.manifest.speakers).some(([id, s]) => id !== userId && s.name === name);
-    return clash ? `${name} (${userId.slice(-4)})` : name;
+    return knownSpeakers(this.manifest.speakers).find((s) => s.userId === userId)?.label ?? `User ${userId.slice(-4)}`;
   }
 
   private onSegment(seg: SpeechSegment) {
@@ -501,6 +590,7 @@ export class Meeting {
         if (attempt === 1) {
           // The audio is stored, so the final pass still gets it.
           this.liveFailures++;
+          this.manifest.liveFailures = (this.manifest.liveFailures ?? 0) + 1;
           this.log("warn", `live transcription failed (kept for the final pass): ${(e as Error).message}`);
         } else await new Promise((r) => setTimeout(r, 1000));
       }
@@ -586,8 +676,12 @@ export class Meeting {
     return this.finalizing;
   }
 
-  /** Every stored utterance, grouped by speaker, for the worker. */
-  finalTracks(): FinalTrack[] {
+  /**
+   * The stored utterances, grouped by speaker, for the worker. With `onlyGaps`, only those that
+   * have no line in the live transcript.
+   */
+  finalTracks(onlyGaps = false): FinalTrack[] {
+    const heard = new Set(onlyGaps ? this.lines.filter((l) => l.audio).map((l) => `${l.audio!.file}@${l.audio!.offset}`) : []);
     const byUser = new Map<string, FinalTrack["utterances"]>();
     for (const f of this.manifest.audioFiles) {
       if (!f.endsWith(".jsonl")) continue;
@@ -597,9 +691,10 @@ export class Meeting {
       const userId = f.split("/")[1]!;
       const list = byUser.get(userId) ?? [];
       for (const e of jsonl<AudioIndexEntry>(readFileSync(join(this.dir, safeRelPath(f)), "utf8"))) {
+        if (heard.has(`${pcmRel}@${e.offset}`)) continue;
         list.push({ start: e.start, path: pcmAbs, offset: e.offset, bytes: e.bytes });
       }
-      byUser.set(userId, list);
+      if (list.length) byUser.set(userId, list);
     }
     return [...byUser].map(([speaker, utterances]) => ({ speaker, utterances: utterances.sort((a, b) => a.start - b.start) }));
   }
@@ -614,24 +709,30 @@ export class Meeting {
         await this.session.finish();
       })().catch((e) => this.log("warn", `live doc: ${(e as Error).message}`));
 
-      const tracks = this.finalTracks();
-      const covered = new Set(tracks.flatMap((t) => t.utterances.map((u) => `${t.speaker}@${u.start}`)));
+      // "gaps": the live lines are the transcript. Wait until every utterance has had its live
+      // attempt, then send only the ones that got no line.
+      const gaps = this.deps.config.finalAsr === "gaps";
+      if (gaps) await this.liveIdle();
+      const tracks = this.finalTracks(gaps);
+      const sent = tracks.reduce((n, t) => n + t.utterances.length, 0);
+      if (gaps) this.log("info", sent ? `transcribing ${sent} utterance(s) the live pass missed; the other lines are the live ones` : "the live transcript is complete; nothing is transcribed again");
+      let covered = new Set<string>();
       let finalLines: FinalLine[] = [];
+      let asrError: string | null = null;
       if (tracks.length) {
-        const jobId = await this.deps.asr.startFinal(tracks);
-        for (;;) {
-          const view = await this.deps.asr.job(jobId);
-          if (this.manifest.final) this.manifest.final.progress = view.progress;
-          if (view.status === "done") {
-            finalLines = view.lines ?? [];
-            break;
-          }
-          if (view.status === "error") throw new Error(`final transcription failed: ${view.error}`);
-          await new Promise((r) => setTimeout(r, this.deps.config.finalPollMs));
+        try {
+          finalLines = await this.transcribeFinal(tracks);
+          covered = new Set(tracks.flatMap((t) => t.utterances.map((u) => `${t.speaker}@${u.start}`)));
+        } catch (e) {
+          // The live lines are a full transcript of their own: the notes are written from them.
+          asrError = (e as Error).message;
+          this.log("warn", `${asrError}; continuing with the live transcript`);
         }
       }
       await liveDone;
       const merged = this.mergeFinal(finalLines, covered);
+      if (asrError && !merged.length) throw new Error(`${asrError}, and there are no live lines to fall back on`);
+      Object.assign(this.manifest.final!, { source: asrError ? "live" : gaps ? "gaps" : "final", asrError, retranscribed: asrError ? 0 : sent });
       const dir = join(this.dir, "final");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "transcript.jsonl"), merged.map((l) => JSON.stringify(l)).join("\n") + (merged.length ? "\n" : ""));
@@ -641,10 +742,10 @@ export class Meeting {
       this.manifest.final!.lines = merged.length;
       this.manifest.final!.progress = 1;
 
-      const agent = this.deps.agent();
+      const agent = this.docAgent();
       const utterances = merged.map((l, idx) => toUtterance(l, idx));
       if (!agent) {
-        this.manifest.outputs.docNote = this.deps.agentNote ?? "no model configured";
+        this.manifest.outputs.docNote = this.docMode() === "off" ? DOC_OFF_NOTE : (this.deps.agentNote ?? "no model configured");
       } else if (!merged.length) {
         this.manifest.outputs.docNote = "nothing was said";
       } else {
@@ -661,10 +762,19 @@ export class Meeting {
           Object.assign(this.manifest.outputs, { ...r, docNote: `the final correction failed (${(e as Error).message}); these are the notes taken live` });
         }
       }
-      if (this.deps.summarize && merged.length) await this.writeSummary(dir, utterances);
+      if (this.deps.summarize && merged.length) {
+        try {
+          const r = await this.writeSummary();
+          if (r) this.log("info", `summary written (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+        } catch (e) {
+          // The transcript is published either way; POST /meetings/:id/summarize tries again.
+          this.manifest.outputs.summaryError = (e as Error).message;
+          this.log("warn", `summary failed: ${(e as Error).message}`);
+        }
+      }
       this.manifest.status = "done";
       this.manifest.final!.finishedAt = new Date(this.now()).toISOString();
-      this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}`);
+      this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}${this.manifest.outputs.summary ? ", summary written" : ", no summary"}`);
     } catch (e) {
       this.manifest.status = "failed";
       this.manifest.error = (e as Error).message;
@@ -676,27 +786,44 @@ export class Meeting {
     }
   }
 
-  /** The end-of-meeting summary from the final transcript and the final doc. A failure only logs. */
-  private async writeSummary(dir: string, transcript: Utterance[]): Promise<void> {
-    const statePath = this.manifest.outputs.state;
-    let state: DocState | null = null;
+  /** Starts the final transcription job and waits for its lines. Throws when the job fails or the worker cannot be reached. */
+  private async transcribeFinal(tracks: FinalTrack[]): Promise<FinalLine[]> {
     try {
-      state = statePath ? (JSON.parse(readFileSync(statePath, "utf8")) as DocState) : null;
-    } catch {
-      state = null;
-    }
-    const title = state?.meeting.title?.trim() || this.manifest.title;
-    try {
-      const r = await this.deps.summarize!({ title, transcript, state });
-      addRoles(this.finalUsage, { summary: r.usage });
-      writeFileSync(join(dir, "summary.md"), r.markdown);
-      writeFileSync(join(dir, "summary.json"), JSON.stringify({ model: r.model, ...r.summary }, null, 2));
-      this.manifest.outputs.summary = join(dir, "summary.md");
-      this.manifest.outputs.summaryJson = join(dir, "summary.json");
-      this.log("info", `summary written (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+      const jobId = await this.deps.asr.startFinal(tracks);
+      for (;;) {
+        const view = await this.deps.asr.job(jobId);
+        if (this.manifest.final) this.manifest.final.progress = view.progress;
+        if (view.status === "done") return view.lines ?? [];
+        if (view.status === "error") throw new Error(view.error ?? "unknown error");
+        await new Promise((r) => setTimeout(r, this.deps.config.finalPollMs));
+      }
     } catch (e) {
-      this.log("warn", `summary failed: ${(e as Error).message}`);
+      throw new Error(`final transcription failed: ${(e as Error).message}`);
     }
+  }
+
+  /** Writes final/summary.md and summary.json from the stored transcript. Null when nothing was said; throws when the notes call fails. */
+  private async writeSummary(): Promise<SummaryResult | null> {
+    const out = await summarizeStored({ manifest: this.manifest, read: (rel) => readText(join(this.dir, safeRelPath(rel))) }, this.deps.summarize!);
+    if (!out) return null;
+    mkdirSync(join(this.dir, "final"), { recursive: true });
+    for (const f of out.files) writeFileSync(join(this.dir, safeRelPath(f.path)), f.data);
+    addRoles(this.finalUsage, { summary: out.result.usage });
+    Object.assign(this.manifest.outputs, { summary: join(this.dir, safeRelPath(SUMMARY_FILES.md)), summaryJson: join(this.dir, safeRelPath(SUMMARY_FILES.json)), summaryError: null });
+    return out.result;
+  }
+
+  /**
+   * Writes the summary again from the stored files, saves it and pushes the final page again.
+   * For a finished meeting. Null when nothing was said; throws when the notes call fails.
+   */
+  async resummarize(): Promise<SummaryResult | null> {
+    const r = await this.writeSummary();
+    if (!r) return null;
+    this.log("info", `summary re-run (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+    await this.checkpoint("summary re-run").catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
+    this.publish("final");
+    return r;
   }
 
   // ---------- publishing ----------
@@ -769,12 +896,13 @@ export class Meeting {
       channelId: m.channelId,
       channelName: m.channelName ?? null,
       requestedBy: m.requestedBy,
+      doc: this.docMode(),
       title: m.title,
       status: m.status,
       startedAt: m.startedAt,
       endedAt: m.endedAt,
       stopReason: m.stopReason,
-      speakers: Object.entries(m.speakers).map(([userId, s]) => ({ userId, name: s.name, label: this.speakerLabel(userId) })),
+      speakers: knownSpeakers(m.speakers),
       lines: this.lines.length,
       live: {
         pendingUtterances: this.liveQueue.length + this.inflight,
@@ -792,14 +920,43 @@ export class Meeting {
       shareUrl: this.shareUrl(),
       published: m.published ?? null,
       error: m.error,
+      summary: storedSummary(m.outputs?.summaryJson ? readText(join(this.dir, safeRelPath(SUMMARY_FILES.json))) : null),
     };
   }
 }
 
+/** final/summary.json as an object (the notes, with each action item's ownerId), or null. */
+export function storedSummary(raw: string | null | undefined): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What GET /meetings/:id answers for a meeting that is no longer in memory (finished before a
+ * restart), from its stored files: the manifest, with the speakers as the same list a meeting in
+ * memory gives, and the notes.
+ */
+export function storedView(manifest: MeetingManifest, summaryJson: string | null | undefined, shareUrl: string | null) {
+  return {
+    ...manifest,
+    channelName: manifest.channelName ?? null,
+    doc: manifest.doc ?? ("live" as DocMode),
+    speakers: knownSpeakers(manifest.speakers ?? {}),
+    shareUrl,
+    published: manifest.published ?? null,
+    summary: storedSummary(summaryJson),
+  };
+}
+
 function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {
   if (!o) return {};
-  const { transcript, transcriptText, doc, state, events, diagram, summary, summaryJson, docNote } = o;
-  return { transcript, transcriptText, doc, state, events, diagram, summary: summary ?? null, summaryJson: summaryJson ?? null, docNote };
+  const { transcript, transcriptText, doc, state, events, diagram, summary, summaryJson, summaryError, docNote } = o;
+  return { transcript, transcriptText, doc, state, events, diagram, summary: summary ?? null, summaryJson: summaryJson ?? null, summaryError: summaryError ?? null, docNote };
 }
 
 /** final/ outputs from a state and its event log. */

@@ -1,6 +1,9 @@
 /** Shared types for the Discord meeting service (src/voice). */
 import type { Usage } from "../agent/llm.js";
 
+/** Whether a meeting gets the live doc (scribe, editor, whiteboard) or only the notes after the call. */
+export type DocMode = "live" | "off";
+
 export type MeetingStatus = "joining" | "recording" | "finalizing" | "done" | "failed";
 
 export interface SpeakerInfo {
@@ -44,6 +47,8 @@ export interface MeetingOutputs {
   /** The end-of-meeting summary (markdown and structured), absent in older manifests. */
   summary?: string | null;
   summaryJson?: string | null;
+  /** Why there is no summary although one was tried; POST /meetings/:id/summarize tries again. */
+  summaryError?: string | null;
   /** Why the doc is missing when the transcript is there (no model key, agent failure). */
   docNote: string | null;
 }
@@ -78,6 +83,8 @@ export interface MeetingManifest {
   /** The voice channel's name when the meeting started (absent in older manifests). */
   channelName?: string | null;
   requestedBy: string;
+  /** Live doc or notes only. Absent in manifests from before the choice existed, which had the live doc. */
+  doc?: DocMode;
   title: string;
   status: MeetingStatus;
   startedAt: string;
@@ -87,10 +94,28 @@ export interface MeetingManifest {
   checkpoint: { seq: number; at: string; meetingSec: number } | null;
   /** Lines the scribe had handled at the checkpoint. */
   processed: number;
+  /** Utterances whose live transcription failed (after its retry). Absent in older manifests. */
+  liveFailures?: number;
   /** Complete audio files in the sink (relative paths). */
   audioFiles: string[];
   resumes: number;
-  final: { progress: number; startedAt: string | null; finishedAt: string | null; lines: number } | null;
+  final: {
+    progress: number;
+    startedAt: string | null;
+    finishedAt: string | null;
+    lines: number;
+    /**
+     * Where the final transcript's lines came from. "final": every utterance transcribed again
+     * after the call. "gaps" (FINAL_ASR=gaps): the live lines, plus the utterances the live pass
+     * missed, transcribed after the call. "live": the live lines alone, because the pass after
+     * the call failed.
+     */
+    source?: "final" | "gaps" | "live";
+    /** How many utterances were transcribed after the call. */
+    retranscribed?: number;
+    /** Why the final transcription pass failed, when the live lines stood in for it. */
+    asrError?: string | null;
+  } | null;
   outputs: MeetingOutputs;
   /** Model spend so far (absent in older manifests). */
   usage?: MeetingUsage;

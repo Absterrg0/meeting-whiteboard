@@ -9,8 +9,9 @@ import type { MeetingSink } from "./sink.js";
 import { readFile } from "node:fs/promises";
 import { MANIFEST } from "./sink.js";
 import { validStart, type MeetingManager } from "./manager.js";
-import { transcriptMarkdown } from "./meeting.js";
+import { SUMMARY_FILES, storedView, transcriptMarkdown } from "./meeting.js";
 import { SLUG_RE } from "./publish.js";
+import type { MeetingManifest } from "./types.js";
 
 /**
  * Constant-time comparison of the presented secret with the configured one. Both are hashed
@@ -67,7 +68,7 @@ export function createApi(opts: ApiOptions) {
     if (notLive) return c.json({ error: notLive }, 503);
     const notReady = opts.ready();
     if (notReady) return c.json({ error: notReady }, 503);
-    const r = v.userId !== undefined ? await manager.startForUser(v.guildId, v.userId, v.requestedBy) : await manager.start(v.guildId, v.channelId, v.requestedBy);
+    const r = v.userId !== undefined ? await manager.startForUser(v.guildId, v.userId, v.requestedBy, v.doc) : await manager.start(v.guildId, v.channelId, v.requestedBy, undefined, v.doc);
     switch (r.kind) {
       case "not-in-voice":
         return c.json({ error: r.error, userId: v.userId, guildId: v.guildId }, 404);
@@ -94,6 +95,26 @@ export function createApi(opts: ApiOptions) {
     return c.json({ id: m.id, status: m.status === "recording" || m.status === "joining" ? "finalizing" : m.status }, 202);
   });
 
+  // Write a finished meeting's summary again from its stored files and push its page again.
+  // Answers when the notes call is over (it can take a minute).
+  app.post("/meetings/:id/summarize", async (c) => {
+    const r = await manager.resummarize(c.req.param("id"));
+    switch (r.kind) {
+      case "ok":
+        return c.json({ id: r.id, model: r.result.model, usage: r.result.usage, publishing: r.publishing, summary: r.result.summary });
+      case "not-found":
+        return c.json({ error: "no such meeting" }, 404);
+      case "busy":
+        return c.json({ error: `the meeting is ${r.status}; its summary is written when it ends`, status: r.status }, 409);
+      case "off":
+        return c.json({ error: "no summarizer: SUMMARY_MODEL has no API key, or SUMMARY_MODEL=off" }, 503);
+      case "empty":
+        return c.json({ error: "nothing was said in this meeting" }, 422);
+      case "failed":
+        return c.json({ error: `the summary call failed: ${r.error}` }, 502);
+    }
+  });
+
   app.get("/meetings/:id", async (c) => {
     const id = c.req.param("id");
     const m = manager.get(id);
@@ -102,8 +123,8 @@ export function createApi(opts: ApiOptions) {
     const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
     const manifest = files?.get(MANIFEST);
     if (!manifest) return c.json({ error: "no such meeting" }, 404);
-    const parsed = JSON.parse(manifest.toString("utf8")) as { slug?: string; published?: unknown };
-    return c.json({ ...parsed, shareUrl: manager.shareUrl(parsed.slug), published: parsed.published ?? null });
+    const parsed = JSON.parse(manifest.toString("utf8")) as MeetingManifest;
+    return c.json(storedView(parsed, files?.get(SUMMARY_FILES.json)?.toString("utf8"), manager.shareUrl(parsed.slug)));
   });
 
   app.get("/meetings", async (c) => c.json({ meetings: await manager.list() }));
@@ -123,12 +144,22 @@ export function createApi(opts: ApiOptions) {
     return c.json(live, 200, { ...noStore, ETag: etag });
   });
 
-  // The rendered doc and transcript, for a quick look (paths are in GET /meetings/:id).
+  // The notes as markdown, for a quick look: the final doc, else the summary (a meeting without
+  // the live doc has only that), else the live doc so far. Paths are in GET /meetings/:id.
   app.get("/meetings/:id/doc", async (c) => {
-    const m = manager.get(c.req.param("id"));
-    const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.live.doc;
-    if (!path) return c.json({ error: "no such meeting" }, 404);
-    return c.text(await readFile(path, "utf8").catch(() => ""), 200, { "Content-Type": "text/markdown; charset=utf-8" });
+    const id = c.req.param("id");
+    const md = { "Content-Type": "text/markdown; charset=utf-8" };
+    const m = manager.get(id);
+    if (m) {
+      const path = m.manifest.outputs.doc ?? m.manifest.outputs.summary ?? m.manifest.outputs.live.doc;
+      return c.text(await readFile(path, "utf8").catch(() => ""), 200, md);
+    }
+    // A meeting from before a restart: the same choice, from its stored files.
+    const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
+    if (!files?.get(MANIFEST)) return c.json({ error: "no such meeting" }, 404);
+    const text = (files.get("final/design-doc.md") ?? files.get(SUMMARY_FILES.md) ?? files.get("design-doc.md"))?.toString("utf8");
+    if (text == null) return c.json({ error: "no notes stored for this meeting" }, 404);
+    return c.text(text, 200, md);
   });
 
   // The transcript as markdown: the final one when it exists, else the live lines so far.

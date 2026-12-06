@@ -55,7 +55,23 @@ Live sources (microphone, meeting tab, Recall.ai or Attendee bot) are described 
 
 ## Discord voice calls (local transcription)
 
-A separate service takes notes on Discord voice calls. Kurama's watcher calls `POST /meetings/start` on port 8790. A dedicated listen-only bot, Kakashi, joins the channel and receives each speaker's audio separately, under Discord's DAVE encryption. A local faster-whisper worker (large-v3-turbo, int8, 6 threads, Silero VAD) transcribes it, so each line carries the speaker's Discord name. The lines feed the same session, scribe, editor and reducer as every other source. The service checkpoints every 2 minutes and resumes after a restart. When the call ends, it re-transcribes everything with more accurate settings and rebuilds the doc. It runs in Docker Compose within 5 GB and 6 CPUs.
+A separate service takes notes on Discord voice calls. Kurama's watcher calls `POST /meetings/start` on port 8790. A dedicated listen-only bot, Kakashi, joins the channel and receives each speaker's audio separately, under Discord's DAVE encryption. A local faster-whisper worker (large-v3-turbo, int8, 6 threads, Silero VAD) transcribes it, so each line carries the speaker's Discord name. The service checkpoints every 2 minutes and resumes after a restart. It runs in Docker Compose within 5 GB and 6 CPUs.
+
+By default a call gets its notes after it ends: one model call over the transcript writes a TL;DR, action items with owners and dates, decisions with their reasons, and open questions. Each decision and action item cites the transcript line behind it, and code checks that the quote is really there. A start request with `"doc": "live"` also gives that meeting the live doc: the lines feed the same session, scribe, editor and reducer as every other source, and the doc is corrected against the final transcript when the call ends.
+
+| Setting | Default | |
+|---|---|---|
+| `VOICE_DOC` | `off` | `live`: every meeting gets the live doc. |
+| `SUMMARY_MODEL`, `SUMMARY_EFFORT` | Sonnet 5.5, `medium` | The notes call. `SUMMARY_MODEL=off`: transcript only. |
+| `SUMMARY_FALLBACK_MODEL` | the provider's small model | Used after three failed attempts. |
+| `TEAM_TIMEZONE` | `UTC` | The day of the call, from which "Friday" becomes a date. |
+| `FINAL_ASR` | `full` | `gaps`: keep the live lines, transcribe only what the live pass missed. |
+| `EMPTY_TIMEOUT_SECONDS` | `120` | How long the bot stays in an empty channel. |
+| `LIVE_BATCH_SECONDS`, `LIVE_CONSOLIDATE_SECONDS` | `0.6`, `600` | The live doc's pace, for meetings that have it. |
+| `VOCAB` | empty | Team terms and first names for the transcription. Set it on the server; this repo is public. |
+| `PUBLISH_OWNER_IDS` | `on` | `off`: no Discord user id in the published notes. |
+
+`pnpm eval:notes` grades the notes on the eval transcripts, with and without the live doc as input; `--dry-run` prints the calls and the estimated cost without making any; `--from out/eval-notes-<stamp>.json` grades notes a run already wrote and calls the judge only for notes that changed. Rollout and rollback: [docs/deploy-notes-first.md](docs/deploy-notes-first.md).
 
 - Plan, API and risks: [docs/discord-voice-plan.md](docs/discord-voice-plan.md)
 - Speed, memory and accuracy on English, Hindi and code-mixed speech: [docs/asr-benchmark.md](docs/asr-benchmark.md)
