@@ -9,7 +9,9 @@
  *  - an action item's owner must be a speaker or a name said in the call, and counts as having
  *    committed when they took the task on in their own words (ownerTookItOn): the cited line is
  *    theirs, or they said an acceptance next to it or one about the same task elsewhere;
- *  - a due date must have been said, and is resolved to a calendar date when the words name one day.
+ *  - a due date must have been said, and is resolved to a calendar date when the words name one day;
+ *  - a task someone turned down is listed as declined, by whom; an "action item" whose cited line
+ *    is a refusal by its owner, or by anyone when it has no owner, is moved there.
  *
  * The stored summary (summary.json) is version 2. The fields of version 1 keep their names and
  * types, because readers parse them by name: tldr, topics, decisions (strings), actionItems
@@ -65,6 +67,16 @@ export const SummarySchema = z.object({
       }),
     )
     .describe("What people are to do after the call, including agreed tasks that nobody took."),
+  declined: z
+    .array(
+      z.object({
+        task: z.string(),
+        by: z.string().describe("Who turned it down, exactly as named in the transcript."),
+        evidence: Evidence,
+      }),
+    )
+    .default([])
+    .describe("Tasks someone was asked or offered to take and turned down: one entry per person who declined, whether or not someone else took the task later."),
   openQuestions: z.array(z.string()).describe("Questions left open."),
   tldr: z.string().describe("What the call was about and what came out of it."),
 });
@@ -102,6 +114,14 @@ export interface ActionItem {
   ownerId?: string | null;
 }
 
+/** A task someone was asked or offered to take and turned down. Not an action item of theirs. */
+export interface DeclinedTask {
+  task: string;
+  by: string;
+  /** null: the cited quote was not found in the transcript. */
+  evidence: SummaryEvidence | null;
+}
+
 /** How much of the call the transcript covers. */
 export interface SummaryCoverage {
   lines: number;
@@ -120,6 +140,8 @@ export interface MeetingSummary {
   decisions: string[];
   decisionDetails: DecisionDetail[];
   actionItems: ActionItem[];
+  /** Tasks people turned down. Someone else may own the same task in actionItems. */
+  declined: DeclinedTask[];
   openQuestions: string[];
   /** Always empty in version 2: an agreed follow-up nobody took is an action item without an owner. Kept for readers of version 1. */
   nextSteps: string[];
@@ -155,9 +177,10 @@ Decide what kind of call it was and shape the key points for it:
 - due: the day or date as it was said, in English ("Friday", "tomorrow", "12 December", "end of next week"). null if none was said. Do not turn it into a calendar date; code does that.
 - dueSaid: the same words copied from the transcript in its own language and script. null if none.
 - One entry per task.
+- declined: each time someone was asked or offered to take a task and said no: the task, who declined, and the line where they said it. List it also when someone else took the task afterwards. A declined task that nobody took is not an action item.
 
-## Evidence, for every decision and every action item
-- ts: the timestamp of the one transcript line that best supports it. For an action item, prefer the line where the owner takes it on ("I'll do it"). If they never did, the line where it was given to them.
+## Evidence, for every decision, action item and declined task
+- ts: the timestamp of the one transcript line that best supports it. For an action item, prefer the line where the owner takes it on ("I'll do it"). If they never did, the line where it was given to them. For a declined task, the line where the person said no.
 - quote: 3 to 15 consecutive words copied exactly from that line, in the transcript's own language and script, mishearings included. Do not translate, correct or shorten the words. Code looks the quote up in the transcript, and an item whose quote is not found is shown as unverified.
 
 ## Open questions
@@ -318,23 +341,39 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
     .filter((d) => d.text.trim())
     .map((d) => ({ text: d.text.trim(), reason: d.reason?.trim() || null, status: d.status, rejected: clean(d.rejected), evidence: evidenceFor(d.evidence).evidence }));
 
+  const declined: DeclinedTask[] = [];
+  const addDeclined = (d: DeclinedTask) => {
+    const by = norm(d.by);
+    if (!declined.some((x) => sameName(norm(x.by), by) && (norm(x.task) === norm(d.task) || (!!x.evidence && x.evidence.ts === d.evidence?.ts)))) declined.push(d);
+  };
+  for (const d of draft.declined) {
+    const by = norm(d.by ?? "");
+    if (!d.task.trim() || !by || !(isSpeaker(by) || wasSaid(by))) continue;
+    addDeclined({ task: d.task.trim(), by: d.by.trim(), evidence: evidenceFor(d.evidence).evidence });
+  }
+
   const actionItems: ActionItem[] = draft.actionItems
     .filter((a) => a.task.trim())
-    .map((a) => {
+    .flatMap((a) => {
       const { evidence, line } = evidenceFor(a.evidence);
       const name = norm(a.owner ?? "");
       // A name in Latin script cannot be looked up in a line written in another script: there the verified line stands in for it.
       const unreadable = !!line && !/[a-z]/i.test(line.text);
       const owner = name && (isSpeaker(name) || wasSaid(name) || unreadable) ? a.owner!.trim() : null;
       const due = a.due?.trim() && (wasSaid(a.dueSaid) || wasSaid(a.due)) ? a.due.trim() : null;
-      return {
+      // The cited line is a refusal by the owner, or by someone when nobody owns it: a declined task, not one to do.
+      if (line && declinesTask(line.text) && (!owner || sameName(norm(line.speaker), norm(owner)))) {
+        addDeclined({ task: a.task.trim(), by: line.speaker, evidence });
+        return [];
+      }
+      return [{
         task: a.task.trim(),
         owner,
         due,
         dueDate: due && ctx.date ? resolveDue(due, ctx.date) : null,
         committed: !!owner && ownerTookItOn(owner, a.task, line, lines),
         evidence,
-      };
+      }];
     });
 
   return {
@@ -345,6 +384,7 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
     decisions: decisionDetails.map((d) => d.text),
     decisionDetails,
     actionItems,
+    declined,
     openQuestions: clean(draft.openQuestions),
     nextSteps: [],
     date: ctx.date,
@@ -359,7 +399,7 @@ export function unverifiedCount(s: Pick<MeetingSummary, "decisionDetails" | "act
   return s.decisionDetails.filter((d) => !d.evidence).length + s.actionItems.filter((a) => !a.evidence).length;
 }
 
-/** The notes as markdown. Order: what a reader acts on first (action items, decisions), then the open questions, then the key points. */
+/** The notes as markdown. Order: what a reader acts on first (action items, what was declined, decisions), then the open questions, then the key points. */
 export function summaryMarkdown(title: string, s: MeetingSummary): string {
   const meta = [kindLabel(s.kind), s.date, s.durationSec ? `${Math.max(1, Math.round(s.durationSec / 60))} min` : null, s.attendees.length ? s.attendees.join(", ") : null].filter(Boolean).join(" · ");
   const out: string[] = [`# ${title}`, "", meta, "", "## TL;DR", "", s.tldr, ""];
@@ -371,6 +411,11 @@ export function summaryMarkdown(title: string, s: MeetingSummary): string {
       const due = a.due ? ` (due ${a.due}${a.dueDate ? `, ${a.dueDate}` : ""})` : "";
       out.push(`- [ ] ${who}${a.task}${due}${cite(a.evidence)}`);
     }
+    out.push("");
+  }
+  if (s.declined.length) {
+    out.push("## Declined", "");
+    for (const d of s.declined) out.push(`- **${d.by}** declined: ${d.task}${cite(d.evidence)}`);
     out.push("");
   }
   if (s.decisionDetails.length) {

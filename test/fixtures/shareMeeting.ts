@@ -86,6 +86,7 @@ export const FIXTURE_DRAFT: SummaryDraft = {
     },
   ],
   actionItems: [{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday", dueSaid: "by Friday", evidence: { ts: "00:01:50", quote: "I'll check the Vercel deploy limits by Friday" } }],
+  declined: [],
   openQuestions: ["Whether the notes site needs a login later."],
   tldr: "A test of where meeting notes should live. The team chose a private GitHub repo with one Vercel page per meeting behind a long random link, and turned down Notion because everyone would need an account.",
 };

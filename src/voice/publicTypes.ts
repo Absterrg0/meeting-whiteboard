@@ -57,6 +57,8 @@ export interface PublicSummary {
   openQuestions: string[];
   nextSteps: string[];
   version?: 2;
+  /** Tasks people turned down, by whom. Not tasks to do: someone else may own the same task in actionItems. */
+  declined?: { task: string; by: string; evidence: PublicEvidence | null }[];
   kind?: "design" | "standup" | "customer" | "planning" | "general";
   /** The decisions again, in the same order, with what version 1 had no room for. */
   decisionDetails?: { text: string; reason: string | null; status: "firm" | "tentative"; rejected: string[]; evidence: PublicEvidence | null }[];

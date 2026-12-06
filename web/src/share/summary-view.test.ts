@@ -13,6 +13,7 @@ const LINES = [
   { t: 79, ts: "00:01:19", speaker: "Tamsin", text: "OK. Lorcan should add Brigid to the runner dashboard when he's back." },
   { t: 168, ts: "00:02:48", speaker: "Tamsin", text: "Then 4.2 moves to next Monday. Okello, can you update the release calendar?" },
   { t: 175, ts: "00:02:55", speaker: "Okello", text: "Will do, today." },
+  { t: 185, ts: "00:03:05", speaker: "Okello", text: "No, I can't take the support note this week." },
 ];
 const V2 = groundSummary(
   {
@@ -26,6 +27,7 @@ const V2 = groundSummary(
       { task: "Update the release calendar", owner: "Okello", due: "today", dueSaid: "today", evidence: { ts: "00:02:55", quote: "Will do, today" } },
       { task: "Add Brigid to the runner dashboard", owner: "Lorcan", due: null, dueSaid: null, evidence: { ts: "00:01:19", quote: "Lorcan should add Brigid to the runner dashboard" } },
     ],
+    declined: [{ task: "Write the note to support", by: "Okello", evidence: { ts: "00:03:05", quote: "I can't take the support note this week" } }],
     openQuestions: ["Is the middle plan called Team or Plus?"],
     tldr: "The release moves to Monday.",
   },
@@ -39,7 +41,7 @@ describe("share page: the Summary tab", () => {
   it("shows what a reader acts on first, with the line behind each item", () => {
     // Through JSON, as the page gets it.
     const out = html(JSON.parse(JSON.stringify(V2)) as PublicSummary);
-    const order = ["TL;DR", "Action items", "Decisions", "Open questions", "Key points"].map((h) => out.indexOf(`>${h}<`));
+    const order = ["TL;DR", "Action items", "Declined", "Decisions", "Open questions", "Key points"].map((h) => out.indexOf(`>${h}<`));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(out).toContain("Standup");
@@ -48,6 +50,9 @@ describe("share page: the Summary tab", () => {
     expect(out).toContain('<span class="sum-ev-ts">02:55</span><span class="sum-ev-who">Okello</span><q>Will do, today</q>');
     // Given to someone who did not say yes.
     expect(out).toContain('<b class="sum-owner">Lorcan</b><span class="sum-flag">assigned, not confirmed</span>Add Brigid to the runner dashboard');
+    // A task someone turned down, by whom, with their line.
+    expect(out).toContain('<b class="sum-owner">Okello</b>declined: Write the note to support');
+    expect(out).toContain("<q>I can&#x27;t take the support note this week</q>");
     // The reason and the option that lost.
     expect(out).toContain("<b>Why</b> The login test is flaky.");
     expect(out).toContain("<b>Not chosen</b> Friday");
@@ -74,5 +79,6 @@ describe("share page: the Summary tab", () => {
     // No evidence was stored, so nothing is called unverified or unconfirmed.
     expect(out).not.toContain("quote not found");
     expect(out).not.toContain("not confirmed");
+    expect(out).not.toContain("Declined");
   });
 });

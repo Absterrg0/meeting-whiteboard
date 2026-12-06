@@ -53,6 +53,7 @@ const DRAFT: SummaryDraft = {
     { task: "Send finance a build", owner: "Okello", due: "Thursday", dueSaid: "by Thursday", evidence: ev("00:20:00", "I will have a build for them to try on Thursday") },
     { task: "", owner: null, due: null, dueSaid: null, evidence: ev("00:00:00", "x") },
   ],
+  declined: [],
   openQuestions: ["", "Is the middle plan called Team or Plus?"],
   tldr: "  The release moves to Monday.  ",
 };
@@ -132,6 +133,7 @@ describe("notes: the draft checked against the transcript", () => {
           // No verified line and no such name anywhere: not kept.
           { task: "Book the room", owner: "Yusra", due: "Friday", dueSaid: "शनिवार", evidence: ev("00:00:40", "कमरा बुक कर दो") },
         ],
+        declined: [],
         openQuestions: [],
         tldr: "The release moves.",
       },

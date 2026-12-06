@@ -267,6 +267,21 @@ export function SummaryView({ summary, markdown }: { summary: PublicSummary | nu
           </ul>
         </section>
       )}
+      {(summary.declined ?? []).length > 0 && (
+        <section className="sum-section">
+          <h2 className="sum-h">Declined</h2>
+          <ul className="sum-list">
+            {(summary.declined ?? []).map((d, i) => (
+              <li key={i}>
+                <span>
+                  <b className="sum-owner">{d.by}</b>declined: {d.task}
+                </span>
+                <Evidence evidence={d.evidence} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {decisions.length > 0 && (
         <section className="sum-section">
           <h2 className="sum-h">Decisions</h2>

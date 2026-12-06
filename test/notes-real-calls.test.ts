@@ -13,7 +13,7 @@ import { parseTranscript } from "../src/ingest/transcript.js";
 const transcript = (name: string) => parseTranscript(readFileSync(new URL(`../transcripts/${name}.jsonl`, import.meta.url), "utf8"));
 const ev = (ts: string, quote: string) => ({ ts, quote });
 const item = (task: string, owner: string | null, due: string | null, evidence: { ts: string; quote: string }) => ({ task, owner, due, dueSaid: due, evidence });
-const draft = (d: Partial<SummaryDraft>): SummaryDraft => ({ kind: "design", topics: [], decisions: [], actionItems: [], openQuestions: [], tldr: "t", ...d });
+const draft = (d: Partial<SummaryDraft>): SummaryDraft => ({ kind: "design", topics: [], decisions: [], actionItems: [], declined: [], openQuestions: [], tldr: "t", ...d });
 
 /** One notes call with a fake model that answers `d`. */
 async function notes(name: string, d: SummaryDraft): Promise<SummaryResult> {
@@ -86,5 +86,43 @@ describe("an owner who took the task on is confirmed, whichever line the model c
       ["Omar", false],
       ["Lena", true],
     ]);
+  });
+});
+
+describe("a task someone declined is shown as declined, and is not a task to do", () => {
+  it("adv-flipflop: Omar turns the invalidation note down at 00:13:44 and Lena takes it", async () => {
+    const r = await notes(
+      "adv-flipflop",
+      draft({
+        actionItems: [item("Write the cache invalidation note.", "Lena", "Friday", ev("00:13:53", "I will own invalidation note by Friday."))],
+        declined: [
+          { task: "Write the cache invalidation note.", by: "Omar", evidence: ev("00:13:44", "No, I cannot take another action this week.") },
+          // Nobody by that name was in the call or named in it.
+          { task: "Order lunch.", by: "Yusra", evidence: ev("00:13:44", "No, I cannot take another action this week.") },
+        ],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.task, a.owner, a.committed])).toEqual([["Write the cache invalidation note.", "Lena", true]]);
+    expect(r.summary.declined).toEqual([{ task: "Write the cache invalidation note.", by: "Omar", evidence: { ts: "00:13:44", speaker: "Omar", quote: "No, I cannot take another action this week." } }]);
+    expect(r.markdown).toContain("## Declined\n\n- **Omar** declined: Write the cache invalidation note. `00:13:44`");
+  });
+
+  it("adv-interleaved: an 'action item' that cites Victor's refusal at 00:15:09 is moved to declined", async () => {
+    const refusal = ev("00:15:09", "I will not take queue fairness instrumentation this sprint.");
+    for (const owner of [null, "Victor"]) {
+      const r = await notes(
+        "adv-interleaved",
+        draft({
+          actionItems: [
+            item("Add instrumentation for queue fairness across organizations.", owner, null, refusal),
+            item("Document the restore runbook.", "Victor", "Friday", ev("00:14:12", "I will document restore runbook by Friday.")),
+          ],
+        }),
+      );
+      expect(r.summary.actionItems.map((a) => a.task)).toEqual(["Document the restore runbook."]);
+      expect(r.summary.declined).toMatchObject([{ task: "Add instrumentation for queue fairness across organizations.", by: "Victor", evidence: { ts: "00:15:09", speaker: "Victor" } }]);
+      expect(r.markdown).toContain("- **Victor** declined: Add instrumentation for queue fairness across organizations. `00:15:09`");
+      expect(r.markdown).not.toMatch(/- \[ \] .*instrumentation/);
+    }
   });
 });

@@ -27,6 +27,7 @@ const NOTES: MeetingSummary = groundSummary(
       { task: "Update the release calendar", owner: "Okello", due: "today", dueSaid: "today", evidence: { ts: "00:02:55", quote: "Will do, today" } },
       { task: "Write the note to support about the new date", owner: null, due: null, dueSaid: null, evidence: { ts: "00:03:02", quote: "Somebody should write that note to support" } },
     ],
+    declined: [],
     openQuestions: [],
     tldr: "The 4.2 release moves to Monday.",
   },
