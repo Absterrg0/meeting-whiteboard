@@ -3,11 +3,11 @@
 # Sneha joins late. Same format as m1-standup.txt.
 title: Kakashi hosting and ASR review
 date: 2026-12-09
-person: Aarav | hi-IN-MadhurNeural | rate=+3% | pitch=+0Hz | gain=-3 | noise=room
-person: Priya | hi-IN-SwaraNeural | rate=+9% | pitch=+0Hz | gain=-5 | noise=keyboard
-person: Kabir | hi-IN-MadhurNeural | rate=-7% | pitch=-14Hz | gain=-1 | noise=none
-person: Rohan | en-IN-PrabhatNeural | rate=+8% | pitch=+0Hz | gain=-7 | noise=keyboard
-person: Sneha | en-IN-NeerjaNeural | rate=+0% | pitch=+0Hz | gain=-10 | noise=room
+person: Aarav | hi-IN-MadhurNeural | rate=-9% | pitch=+0Hz | gain=-3 | noise=room
+person: Priya | hi-IN-SwaraNeural | rate=-3% | pitch=+0Hz | gain=-5 | noise=keyboard
+person: Kabir | hi-IN-MadhurNeural | rate=-19% | pitch=-14Hz | gain=-1 | noise=none
+person: Rohan | en-IN-PrabhatNeural | rate=-4% | pitch=+0Hz | gain=-7 | noise=keyboard
+person: Sneha | en-IN-NeerjaNeural | rate=-12% | pitch=+0Hz | gain=-10 | noise=room
 ---
 Aarav: Okay, recording चालू है, Kakashi भी join हो गया है, देख रहा हूँ। तो आज का topic है Kakashi का hosting, और speech recognition, ASR. Sneha थोड़ी देर में join करेगी, उसकी एक customer call चल रही है।
 Aarav: Kabir, तुमने benchmark चलाया था, पहले वो numbers बता दो, फिर हम decide करेंगे कि कहाँ host करना है।
