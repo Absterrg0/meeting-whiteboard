@@ -433,7 +433,7 @@ export const SpeakerPointsSchema = z.object({
 });
 export type SpeakerPoints = z.infer<typeof SpeakerPointsSchema>;
 
-export const SPEAKER_PROMPT = `The notes of a standup left out some people. You get only their lines from the call's transcript. For each person, write their own update in plain English, at most 6 points, one sentence each, starting with "Done:", "Next:" or "Blocked:". Ground every point in one of that person's lines: ts is its timestamp, quote is 3 to 15 consecutive words copied exactly from it. Leave out small talk and running the call. Give a person no points when they gave no update of their own.`;
+export const SPEAKER_PROMPT = `The notes of a standup left out some people. You get only their lines from the call's transcript. For each person, write their own update in plain English, at most 6 points, one sentence each, starting with "Done:", "Next:" or "Blocked:" and then the update itself, with no name or pronoun for the person. Ground every point in one of that person's lines: ts is its timestamp, quote is 3 to 15 consecutive words copied exactly from it. Leave out small talk and running the call. Give a person no points when they gave no update of their own.`;
 
 /** The user message of the follow-up call: the left-out speakers' own lines, nothing else. */
 export function speakerRequest(missing: MissingSpeaker[], transcript: SummaryInput["transcript"]): string {
