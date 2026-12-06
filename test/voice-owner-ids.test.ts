@@ -115,6 +115,11 @@ describe("owner ids: what a reader gets", () => {
     ]);
     expect(after.summary).toEqual(before.summary);
     expect(after.shareUrl).toMatch(/^https:\/\/notes\.example\.app\/m\//);
+    // The notes as text are there too (it was a 404 for a meeting that is not in memory).
+    const doc = await restarted.call(`/meetings/${m.id}/doc`);
+    expect(doc.status).toBe(200);
+    expect(await doc.text()).toBe(await (await env.call(`/meetings/${m.id}/doc`)).text());
+    expect((await restarted.call("/meetings/nope/doc")).status).toBe(404);
   });
 
   it("the published summary.json carries the owner's id, and no other id is published anywhere", async () => {

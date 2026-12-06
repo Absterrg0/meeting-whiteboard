@@ -147,10 +147,19 @@ export function createApi(opts: ApiOptions) {
   // The notes as markdown, for a quick look: the final doc, else the summary (a meeting without
   // the live doc has only that), else the live doc so far. Paths are in GET /meetings/:id.
   app.get("/meetings/:id/doc", async (c) => {
-    const m = manager.get(c.req.param("id"));
-    const path = m?.manifest.outputs.doc ?? m?.manifest.outputs.summary ?? m?.manifest.outputs.live.doc;
-    if (!path) return c.json({ error: "no such meeting" }, 404);
-    return c.text(await readFile(path, "utf8").catch(() => ""), 200, { "Content-Type": "text/markdown; charset=utf-8" });
+    const id = c.req.param("id");
+    const md = { "Content-Type": "text/markdown; charset=utf-8" };
+    const m = manager.get(id);
+    if (m) {
+      const path = m.manifest.outputs.doc ?? m.manifest.outputs.summary ?? m.manifest.outputs.live.doc;
+      return c.text(await readFile(path, "utf8").catch(() => ""), 200, md);
+    }
+    // A meeting from before a restart: the same choice, from its stored files.
+    const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await opts.sink.get(id).catch(() => null) : null;
+    if (!files?.get(MANIFEST)) return c.json({ error: "no such meeting" }, 404);
+    const text = (files.get("final/design-doc.md") ?? files.get(SUMMARY_FILES.md) ?? files.get("design-doc.md"))?.toString("utf8");
+    if (text == null) return c.json({ error: "no notes stored for this meeting" }, 404);
+    return c.text(text, 200, md);
   });
 
   // The transcript as markdown: the final one when it exists, else the live lines so far.
