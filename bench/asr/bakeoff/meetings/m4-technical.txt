@@ -55,7 +55,7 @@ Priya: Tailscale के अंदर है दोनों, तो network priv
 Aarav: Hmm. मुझे hp-5 वाला option अच्छा लग रहा है, क्योंकि free है, और live pass पे कोई असर नहीं।
 Kabir: एक चीज़ बोलूँ? Live pass भी hp-4 पे slow होता है जब steal ज़्यादा हो, वो two hundred seconds वाला lag live का था, final का नहीं।
 Priya (-0.6): हाँ, पर final हटा देंगे तो live को पूरा CPU मिलेगा, जो अभी—
-Kabir: नहीं, steal hypervisor का है, हमारा process नहीं ले रहा। Final हटाने से steal कम नहीं होगा।
+Kabir (-0.8): नहीं, steal hypervisor का है, हमारा process नहीं ले रहा। Final हटाने से steal कम नहीं होगा।
 Priya: Hmm, fair point. पर फिर भी, final वाला load तो हटेगा।
 Aarav: Okay, देखो, हम पूरा perfect नहीं कर सकते आज। मेरा proposal है, final pass hp-5 पे move करते हैं, Redis queue के साथ। Live hp-4 पे ही। Decision?
 Rohan: Okay with me.
@@ -72,6 +72,28 @@ Rohan: हाँ, API में already live dot lagSec है, GET meetings व
 Aarav: कब तक?
 Rohan: Thursday. Ten December. वो छोटा काम है।
 Aarav: Thursday, ten December, done.
+Aarav: अच्छा, Sneha के आने से पहले एक और चीज़ cover कर लेते हैं। Checkpoints. Kabir, अगर call के बीच में container restart हो जाए, तो क्या होता है?
+Kabir: हाँ, तो हर two minutes में checkpoint बनता है। मतलब, umm, transcript, audio का index, और manifest, सब disk पे लिख देते हैं, data volume में।
+Kabir: अगर container restart हो, तो Kakashi वापस join करता है और वही meeting वहीं से continue करता है। Test में मैंने एक बार container kill किया था, forty seconds में bot वापस आ गया।
+Rohan: पर उन forty seconds में जो लोग बोले, वो audio तो गया ना?
+Kabir: हाँ, वो gap रहेगा। Notes में coverage section है, उसमें दिखता है कि कितने utterances fail हुए। पर वो forty seconds का audio वापस नहीं आएगा।
+Priya: ठीक है, ये acceptable है। Restart रोज़ तो होता नहीं।
+Aarav: Okay. अब speaker names. Notes में owner के नाम कैसे आते हैं? Pilot में forty trainers होंगे, और Discord पे सबके names अजीब होते हैं।
+Rohan: Discord हर speaker का अलग audio stream देता है, user ID के साथ। तो कौन बोल रहा है, वो हमेशा सही होता है। Name वही आता है जो server में display name set है।
+Rohan: Problem सिर्फ़ तब है जब किसी का nickname कुछ और हो, जैसे Bunty, और call में लोग उसे Rajesh बोलें। तब notes में owner Bunty आएगा, Rajesh नहीं।
+Priya: तो Vidyut से trainer list माँगनी चाहिए, Discord user IDs के साथ, ताकि हम असली नाम map कर सकें।
+Aarav: हाँ, वो Sneha ने कल customer से माँग ली है, Monday तक आ जाएगी। अच्छा, publishing का क्या status है? Call के बाद notes कहाँ जाते हैं?
+Rohan: Call खत्म होने के बाद notes एक private GitHub repo में push होते हैं, meetings repo. फिर Vercel पे static site build होती है, और Discord channel में link आता है।
+Rohan: Average, call खत्म होने से link आने तक around ninety seconds लगते हैं, अगर final pass छोटा हो। उसमें Vercel का build ही forty seconds का है।
+Priya: और link public है? Customer का data है उसमें, basically पूरा transcript.
+Rohan: Link में random slug है, thirty two characters का, पर हाँ, जिसके पास link है वो खोल सकता है। Pilot के लिए मैं Vercel का password protection on कर दूँगा।
+Aarav: वो pilot से पहले होना ही चाहिए। Rohan, password protection कब तक?
+Rohan: Monday, fourteen December. उसमें बस settings हैं, पर test करना है ठीक से।
+Aarav: ठीक है, Monday fourteen. और Linear का क्या? Priya, notes से action items Linear में जाने वाले थे, Kurama के through.
+Priya: हाँ, वो v2.1 में है, January में। Kurama notes पढ़ेगा, और हर action item का एक Linear ticket बनाएगा, owner के साथ। Owner को Linear user से map करना पड़ेगा, वो अभी manual है।
+Kabir: सिर्फ़ committed वाले items जाने चाहिए। Notes में हर item पे committed flag है, true तभी होता है जब owner ने खुद हाँ बोला हो।
+Priya: हाँ, सिर्फ़ committed items. बाकी Discord में एक question की तरह जाएँगे, कि ये task किसका है।
+Aarav: Good, ये detail Linear ticket में लिख दो, ताकि भूल ना जाएँ।
 Sneha: Hi, sorry, मैं late हूँ, customer call लंबी चल गई। क्या miss किया मैंने?
 Aarav: Hi Sneha. Quick summary: Kabir ने numbers दिखाए, turbo ठीक है पर hp-4 पे steal की problem है। हमने decide किया कि final pass hp-5 पे जाएगा, Redis queue के साथ, Priya बना रही है sixteen तक।
 Sneha: Okay. Hmm. hp-5? ठीक है, मैं बाद में बोलती हूँ, पहले बाकी चलने दो।
@@ -102,7 +124,20 @@ Rohan: और live doc on करें तो?
 Priya: Live doc on करें तो scribe और editor के calls भी लगते हैं, तो एक घंटे में लगभग sixty cents तक जा सकता है। इसीलिए default में live doc off है।
 Aarav: हाँ, off ही रहेगा, सिर्फ़ notes. Forty seats के pilot में, अगर रोज़ twenty calls, तो twenty गुणा twelve cents, roughly two dollars forty cents एक दिन। Fine है।
 Sneha: पर उसमें machine का cost नहीं है।
-Aarav: हाँ, machine अलग। Okay, एक और चीज़, code review. Pull requests पे हम Codex review use कर रहे हैं, और कुछ लोग Claude Code से. कोई problem?
+Aarav: Machine की बात आई है तो, Maritime box पे disk कितनी चाहिए? Kabir?
+Kabir: Turbo model disk पे around one point six GB का है। Large-v3 लें तो तीन GB. और audio, एक घंटे की call का, sixteen kilohertz mono, around one hundred fifteen MB बनता है।
+Kabir: अगर audio seven days रखें, और रोज़ twenty calls, एक-एक घंटे की, तो, umm, twenty गुणा seven, एक सौ चालीस घंटे, मतलब लगभग sixteen GB. Twenty GB की disk से काम चल जाएगा, पर margin बहुत कम है।
+Priya: तो forty GB ले लेते हैं, cost में ज़्यादा फ़र्क़ नहीं है।
+Aarav: हाँ, forty GB. और monitoring? अगर bot रात को crash हो जाए तो किसको पता चलेगा?
+Rohan: Health endpoint है, slash health, वो ASR worker का status भी देता है, queue, memory, सब। मैं एक छोटा watcher लिख सकता हूँ जो हर minute check करे, और fail हो तो ops channel में Discord message डाले।
+Priya: Kurama में already एक scheduler है ना, kurama-jobs? उसी में add कर दो, नया service मत बनाओ।
+Rohan: हाँ, fair point, kurama-jobs में ही add कर दूँगा। Basically एक job, हर sixty seconds.
+Aarav: अच्छा... Rohan, ये भी तुम्हारा? तुम्हारे पास badge और password protection भी है।
+Rohan: Watcher छोटा है, आधे दिन का काम। Fifteen December तक, Tuesday.
+Aarav: Fifteen December, Rohan, health watcher kurama-jobs में। Okay.
+Kabir: एक चीज़ और, memory. Large-v3 अगर लाएँ तो worker का RAM शायद four GB तक जाएगा। Container की limit five GB है, तो बहुत tight होगा।
+Aarav: तो large-v3 आया तो limit बढ़ानी पड़ेगी। Thirty two GB वाला box लें तो कोई problem नहीं। वो comparison के बाद देखेंगे।
+Aarav: Okay, एक और चीज़, code review. Pull requests पे हम Codex review use कर रहे हैं, और कुछ लोग Claude Code से. कोई problem?
 Rohan: Codex review अच्छा है, पर कभी कभी बहुत ज़्यादा comments करता है, छोटी छोटी चीज़ों पे। मतलब, noise ज़्यादा है।
 Priya: मुझे T3 Code वाला setup पसंद है, उसमें दोनों से review ले सकते हैं, फिर हम decide करते हैं।
 Aarav: ठीक है, उस पे अलग से बात करेंगे, वो आज का topic नहीं है। Sneha, अब तुम बोलो, hp-5 के बारे में क्या कहना था?
