@@ -15,14 +15,14 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emptyUsage, mergeUsage, type AgentRuntime, type Usage } from "../agent/index.js";
-import type { SummaryInput, SummaryResult } from "../agent/summary.js";
+import type { Summarize, SummaryResult } from "../agent/summary.js";
 import { toMermaid } from "../core/render.js";
 import { formatTs, type ChangeEvent, type DocState, type Utterance } from "../core/types.js";
 import { MeetingSession, runFinalCorrection, runHeadless } from "../session.js";
 import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
-import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind } from "./publish.js";
+import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind, type PublishSource } from "./publish.js";
 import type { PublicLive } from "./publicTypes.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
@@ -88,7 +88,7 @@ export interface MeetingDeps {
    */
   rebuildDoc?: (utterances: Utterance[], dir: string, title: string, agent: AgentRuntime, live: LiveRecord) => Promise<RebuildResult>;
   /** Writes the end-of-meeting summary; null or absent = no summary. */
-  summarize?: ((input: SummaryInput) => Promise<SummaryResult>) | null;
+  summarize?: Summarize | null;
   /** Push the start page and the final notes to the meetings repo; null or absent = off. */
   publishing?: MeetingPublishing | null;
 }
@@ -147,6 +147,7 @@ function outputsFor(dir: string): MeetingOutputs {
     diagram: null,
     summary: null,
     summaryJson: null,
+    summaryError: null,
     docNote: null,
   };
 }
@@ -162,6 +163,45 @@ function addRoles(into: Record<UsageRole, Usage>, add: Partial<Record<string, Us
     const r = (USAGE_ROLES as readonly string[]).includes(role) ? (role as UsageRole) : "review";
     into[r] = mergeUsage(into[r], u);
   }
+}
+
+/** A manifest's usage with one more role's spend added (for a meeting that is not loaded). */
+export function withUsage(usage: MeetingUsage | undefined, role: UsageRole, add: Usage): MeetingUsage {
+  const byRole = emptyRoles();
+  addRoles(byRole, usage?.byRole);
+  addRoles(byRole, { [role]: add });
+  let total = emptyUsage();
+  for (const r of USAGE_ROLES) total = mergeUsage(total, byRole[r]);
+  for (const r of USAGE_ROLES) byRole[r] = round6(byRole[r]);
+  return { byRole, total: round6(total) };
+}
+
+export const SUMMARY_FILES = { md: "final/summary.md", json: "final/summary.json" } as const;
+
+/**
+ * The summary of a meeting from its stored files (the working directory or a checkpoint): the
+ * final transcript, else the live lines, and the final doc state when there is one. One notes
+ * call. Returns the two files to store, or null when nothing was said. Throws when the call fails.
+ */
+export async function summarizeStored(src: PublishSource, summarize: Summarize): Promise<{ result: SummaryResult; files: SinkFile[] } | null> {
+  const lines = jsonl<LiveLine>(src.read("final/transcript.jsonl") ?? src.read("transcript.jsonl") ?? "");
+  if (!lines.length) return null;
+  let state: DocState | null = null;
+  try {
+    const raw = src.read("final/state.json");
+    state = raw ? (JSON.parse(raw) as DocState) : null;
+  } catch {
+    state = null;
+  }
+  const title = state?.meeting.title?.trim() || src.manifest.title;
+  const result = await summarize({ title, transcript: lines.map((l, idx) => toUtterance(l, idx)), state });
+  return {
+    result,
+    files: [
+      { path: SUMMARY_FILES.md, data: result.markdown },
+      { path: SUMMARY_FILES.json, data: JSON.stringify({ model: result.model, ...result.summary }, null, 2) },
+    ],
+  };
 }
 
 function round6(u: Usage): Usage {
@@ -629,23 +669,23 @@ export class Meeting {
       })().catch((e) => this.log("warn", `live doc: ${(e as Error).message}`));
 
       const tracks = this.finalTracks();
-      const covered = new Set(tracks.flatMap((t) => t.utterances.map((u) => `${t.speaker}@${u.start}`)));
+      let covered = new Set<string>();
       let finalLines: FinalLine[] = [];
+      let asrError: string | null = null;
       if (tracks.length) {
-        const jobId = await this.deps.asr.startFinal(tracks);
-        for (;;) {
-          const view = await this.deps.asr.job(jobId);
-          if (this.manifest.final) this.manifest.final.progress = view.progress;
-          if (view.status === "done") {
-            finalLines = view.lines ?? [];
-            break;
-          }
-          if (view.status === "error") throw new Error(`final transcription failed: ${view.error}`);
-          await new Promise((r) => setTimeout(r, this.deps.config.finalPollMs));
+        try {
+          finalLines = await this.transcribeFinal(tracks);
+          covered = new Set(tracks.flatMap((t) => t.utterances.map((u) => `${t.speaker}@${u.start}`)));
+        } catch (e) {
+          // The live lines are a full transcript of their own: the notes are written from them.
+          asrError = (e as Error).message;
+          this.log("warn", `${asrError}; continuing with the live transcript`);
         }
       }
       await liveDone;
       const merged = this.mergeFinal(finalLines, covered);
+      if (asrError && !merged.length) throw new Error(`${asrError}, and there are no live lines to fall back on`);
+      Object.assign(this.manifest.final!, { source: asrError ? "live" : "final", asrError });
       const dir = join(this.dir, "final");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "transcript.jsonl"), merged.map((l) => JSON.stringify(l)).join("\n") + (merged.length ? "\n" : ""));
@@ -675,7 +715,16 @@ export class Meeting {
           Object.assign(this.manifest.outputs, { ...r, docNote: `the final correction failed (${(e as Error).message}); these are the notes taken live` });
         }
       }
-      if (this.deps.summarize && merged.length) await this.writeSummary(dir, utterances);
+      if (this.deps.summarize && merged.length) {
+        try {
+          const r = await this.writeSummary();
+          if (r) this.log("info", `summary written (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+        } catch (e) {
+          // The transcript is published either way; POST /meetings/:id/summarize tries again.
+          this.manifest.outputs.summaryError = (e as Error).message;
+          this.log("warn", `summary failed: ${(e as Error).message}`);
+        }
+      }
       this.manifest.status = "done";
       this.manifest.final!.finishedAt = new Date(this.now()).toISOString();
       this.log("info", `done: ${merged.length} lines${this.manifest.outputs.doc ? ", doc rebuilt" : `, no doc (${this.manifest.outputs.docNote})`}${this.manifest.outputs.summary ? ", summary written" : ", no summary"}`);
@@ -690,27 +739,44 @@ export class Meeting {
     }
   }
 
-  /** The end-of-meeting summary from the final transcript and the final doc. A failure only logs. */
-  private async writeSummary(dir: string, transcript: Utterance[]): Promise<void> {
-    const statePath = this.manifest.outputs.state;
-    let state: DocState | null = null;
+  /** Starts the final transcription job and waits for its lines. Throws when the job fails or the worker cannot be reached. */
+  private async transcribeFinal(tracks: FinalTrack[]): Promise<FinalLine[]> {
     try {
-      state = statePath ? (JSON.parse(readFileSync(statePath, "utf8")) as DocState) : null;
-    } catch {
-      state = null;
-    }
-    const title = state?.meeting.title?.trim() || this.manifest.title;
-    try {
-      const r = await this.deps.summarize!({ title, transcript, state });
-      addRoles(this.finalUsage, { summary: r.usage });
-      writeFileSync(join(dir, "summary.md"), r.markdown);
-      writeFileSync(join(dir, "summary.json"), JSON.stringify({ model: r.model, ...r.summary }, null, 2));
-      this.manifest.outputs.summary = join(dir, "summary.md");
-      this.manifest.outputs.summaryJson = join(dir, "summary.json");
-      this.log("info", `summary written (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+      const jobId = await this.deps.asr.startFinal(tracks);
+      for (;;) {
+        const view = await this.deps.asr.job(jobId);
+        if (this.manifest.final) this.manifest.final.progress = view.progress;
+        if (view.status === "done") return view.lines ?? [];
+        if (view.status === "error") throw new Error(view.error ?? "unknown error");
+        await new Promise((r) => setTimeout(r, this.deps.config.finalPollMs));
+      }
     } catch (e) {
-      this.log("warn", `summary failed: ${(e as Error).message}`);
+      throw new Error(`final transcription failed: ${(e as Error).message}`);
     }
+  }
+
+  /** Writes final/summary.md and summary.json from the stored transcript. Null when nothing was said; throws when the notes call fails. */
+  private async writeSummary(): Promise<SummaryResult | null> {
+    const out = await summarizeStored({ manifest: this.manifest, read: (rel) => readText(join(this.dir, safeRelPath(rel))) }, this.deps.summarize!);
+    if (!out) return null;
+    mkdirSync(join(this.dir, "final"), { recursive: true });
+    for (const f of out.files) writeFileSync(join(this.dir, safeRelPath(f.path)), f.data);
+    addRoles(this.finalUsage, { summary: out.result.usage });
+    Object.assign(this.manifest.outputs, { summary: join(this.dir, safeRelPath(SUMMARY_FILES.md)), summaryJson: join(this.dir, safeRelPath(SUMMARY_FILES.json)), summaryError: null });
+    return out.result;
+  }
+
+  /**
+   * Writes the summary again from the stored files, saves it and pushes the final page again.
+   * For a finished meeting. Null when nothing was said; throws when the notes call fails.
+   */
+  async resummarize(): Promise<SummaryResult | null> {
+    const r = await this.writeSummary();
+    if (!r) return null;
+    this.log("info", `summary re-run (${r.model}, $${r.usage.costUsd.toFixed(4)})`);
+    await this.checkpoint("summary re-run").catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
+    this.publish("final");
+    return r;
   }
 
   // ---------- publishing ----------
@@ -813,8 +879,8 @@ export class Meeting {
 
 function pickFinal(o: MeetingOutputs | undefined): Partial<MeetingOutputs> {
   if (!o) return {};
-  const { transcript, transcriptText, doc, state, events, diagram, summary, summaryJson, docNote } = o;
-  return { transcript, transcriptText, doc, state, events, diagram, summary: summary ?? null, summaryJson: summaryJson ?? null, docNote };
+  const { transcript, transcriptText, doc, state, events, diagram, summary, summaryJson, summaryError, docNote } = o;
+  return { transcript, transcriptText, doc, state, events, diagram, summary: summary ?? null, summaryJson: summaryJson ?? null, summaryError: summaryError ?? null, docNote };
 }
 
 /** final/ outputs from a state and its event log. */

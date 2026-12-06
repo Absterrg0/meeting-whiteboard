@@ -94,6 +94,26 @@ export function createApi(opts: ApiOptions) {
     return c.json({ id: m.id, status: m.status === "recording" || m.status === "joining" ? "finalizing" : m.status }, 202);
   });
 
+  // Write a finished meeting's summary again from its stored files and push its page again.
+  // Answers when the notes call is over (it can take a minute).
+  app.post("/meetings/:id/summarize", async (c) => {
+    const r = await manager.resummarize(c.req.param("id"));
+    switch (r.kind) {
+      case "ok":
+        return c.json({ id: r.id, model: r.result.model, usage: r.result.usage, publishing: r.publishing, summary: r.result.summary });
+      case "not-found":
+        return c.json({ error: "no such meeting" }, 404);
+      case "busy":
+        return c.json({ error: `the meeting is ${r.status}; its summary is written when it ends`, status: r.status }, 409);
+      case "off":
+        return c.json({ error: "no summarizer: SUMMARY_MODEL has no API key, or SUMMARY_MODEL=off" }, 503);
+      case "empty":
+        return c.json({ error: "nothing was said in this meeting" }, 422);
+      case "failed":
+        return c.json({ error: `the summary call failed: ${r.error}` }, 502);
+    }
+  });
+
   app.get("/meetings/:id", async (c) => {
     const id = c.req.param("id");
     const m = manager.get(id);

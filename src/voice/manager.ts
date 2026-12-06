@@ -3,13 +3,14 @@
  * per guild), stop, status, and resume after a restart.
  */
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { AgentRuntime } from "../agent/index.js";
+import type { SummaryResult } from "../agent/summary.js";
 import type { AsrApi } from "./asrClient.js";
-import { Meeting, newManifest, type Logger, type MeetingConfig, type MeetingDeps } from "./meeting.js";
+import { Meeting, newManifest, SUMMARY_FILES, summarizeStored, withUsage, type Logger, type MeetingConfig, type MeetingDeps } from "./meeting.js";
 import { emptyPublishState, publicFiles, type MeetingPublishing } from "./publish.js";
-import { MANIFEST, type MeetingSink } from "./sink.js";
+import { MANIFEST, safeRelPath, type MeetingSink } from "./sink.js";
 import type { UserChannel } from "./policy.js";
 import type { DocMode, MeetingManifest } from "./types.js";
 import type { VoiceSourceFactory } from "./source.js";
@@ -50,6 +51,17 @@ export type StartResult =
   | { kind: "refused"; error: string }
   | { kind: "not-in-voice"; error: string }
   | { kind: "failed"; meeting: Meeting; error: string };
+
+export type ResummarizeResult =
+  | { kind: "ok"; id: string; result: SummaryResult; publishing: boolean }
+  | { kind: "not-found" }
+  /** Still joining, recording or finalizing: the summary is written when it ends. */
+  | { kind: "busy"; status: string }
+  /** No summarizer (no key for SUMMARY_MODEL, or SUMMARY_MODEL=off). */
+  | { kind: "off" }
+  /** Nothing was said. */
+  | { kind: "empty" }
+  | { kind: "failed"; error: string };
 
 const SNOWFLAKE = /^\d{15,21}$/;
 
@@ -193,6 +205,75 @@ export class MeetingManager {
     return m;
   }
 
+  private resummarizing = new Map<string, Promise<ResummarizeResult>>();
+
+  /**
+   * Writes a finished meeting's summary again from its stored files and pushes its page again:
+   * for a meeting whose notes call failed, or to try a changed prompt on a stored call. Works for
+   * a meeting in this process and for one that is only in the sink (after a restart).
+   */
+  resummarize(id: string): Promise<ResummarizeResult> {
+    const pending = this.resummarizing.get(id);
+    if (pending) return pending;
+    const p = this.doResummarize(id).finally(() => this.resummarizing.delete(id));
+    this.resummarizing.set(id, p);
+    return p;
+  }
+
+  private async doResummarize(id: string): Promise<ResummarizeResult> {
+    const summarize = this.deps.summarize;
+    const finished = (status: string) => status === "done" || status === "failed";
+    const m = this.meetings.get(id);
+    try {
+      if (m) {
+        if (!finished(m.status)) return { kind: "busy", status: m.status };
+        if (!summarize) return { kind: "off" };
+        const result = await m.resummarize();
+        return result ? { kind: "ok", id, result, publishing: !!this.deps.publishing && !!m.manifest.slug } : { kind: "empty" };
+      }
+      const files = /^[A-Za-z0-9._-]{1,128}$/.test(id) ? await this.deps.sink.get(id).catch(() => null) : null;
+      const raw = files?.get(MANIFEST);
+      if (!files || !raw) return { kind: "not-found" };
+      const manifest = JSON.parse(raw.toString("utf8")) as MeetingManifest;
+      if (manifest.id !== id) return { kind: "not-found" };
+      if (!finished(manifest.status)) return { kind: "busy", status: manifest.status };
+      if (!summarize) return { kind: "off" };
+      const read = (rel: string) => files.get(rel)?.toString("utf8") ?? null;
+      const out = await summarizeStored({ manifest, read }, summarize);
+      if (!out) return { kind: "empty" };
+      // The manifest's paths point into the working directory, so the files go there and into the sink.
+      const dir = join(this.deps.meetingsDir, id);
+      for (const f of out.files) {
+        const target = join(dir, safeRelPath(f.path));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, f.data);
+      }
+      Object.assign(manifest.outputs, { summary: join(dir, safeRelPath(SUMMARY_FILES.md)), summaryJson: join(dir, safeRelPath(SUMMARY_FILES.json)), summaryError: null });
+      manifest.usage = withUsage(manifest.usage, "summary", out.result.usage);
+      await this.deps.sink.put(id, [...out.files, { path: MANIFEST, data: JSON.stringify(manifest, null, 2) }], "summary re-run");
+      const fresh = new Map(out.files.map((f) => [f.path, String(f.data)]));
+      const publishing = this.publishStored(id, manifest, (rel) => fresh.get(rel) ?? read(rel));
+      return { kind: "ok", id, result: out.result, publishing };
+    } catch (e) {
+      this.deps.log("warn", `[${id}] summary re-run failed: ${(e as Error).message}`);
+      return { kind: "failed", error: (e as Error).message };
+    }
+  }
+
+  /** Pushes the final page of a meeting that is not loaded, from its stored files; the result goes into the manifest in the sink. */
+  private publishStored(id: string, manifest: MeetingManifest, read: (rel: string) => string | null): boolean {
+    const p = this.deps.publishing;
+    if (!p || !manifest.slug) return false;
+    const now = this.deps.now?.() ?? Date.now();
+    const job = { meetingId: id, slug: manifest.slug, kind: "final" as const, files: publicFiles("final", { manifest, read }, p.info, new Date(now)) };
+    void p.publisher.publish(job).then(async (r) => {
+      if (r.skipped) return;
+      manifest.published = { ...(manifest.published ?? emptyPublishState()), ...(r.ok ? { finalAt: r.at, lastError: null } : { lastError: `final: ${r.error}` }) };
+      await this.deps.sink.put(id, [{ path: MANIFEST, data: JSON.stringify(manifest, null, 2) }], "published").catch((e: Error) => this.deps.log("warn", `[${id}] saving the publish state: ${e.message}`));
+    });
+    return true;
+  }
+
   /** On boot: every meeting in the sink that did not finish is restored and resumed. */
   async resumeAll(): Promise<string[]> {
     const resumed: string[] = [];
@@ -231,14 +312,8 @@ export class MeetingManager {
       if (!manifest.endedAt || now - Date.parse(manifest.endedAt) > maxAgeDays * 86_400_000) continue;
       const files = await this.deps.sink.get(id).catch(() => null);
       if (!files) continue;
-      const read = (rel: string) => files.get(rel)?.toString("utf8") ?? null;
-      const job = { meetingId: id, slug: manifest.slug, kind: "final" as const, files: publicFiles("final", { manifest, read }, p.info, new Date(now)) };
       out.push(id);
-      void p.publisher.publish(job).then(async (r) => {
-        if (r.skipped) return;
-        manifest.published = { ...(manifest.published ?? emptyPublishState()), ...(r.ok ? { finalAt: r.at, lastError: null } : { lastError: `final: ${r.error}` }) };
-        await this.deps.sink.put(id, [{ path: MANIFEST, data: JSON.stringify(manifest, null, 2) }], "published").catch((e: Error) => this.deps.log("warn", `[${id}] saving the publish state: ${e.message}`));
-      });
+      this.publishStored(id, manifest, (rel) => files.get(rel)?.toString("utf8") ?? null);
     }
     return out;
   }

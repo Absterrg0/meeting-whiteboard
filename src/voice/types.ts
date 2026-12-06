@@ -47,6 +47,8 @@ export interface MeetingOutputs {
   /** The end-of-meeting summary (markdown and structured), absent in older manifests. */
   summary?: string | null;
   summaryJson?: string | null;
+  /** Why there is no summary although one was tried; POST /meetings/:id/summarize tries again. */
+  summaryError?: string | null;
   /** Why the doc is missing when the transcript is there (no model key, agent failure). */
   docNote: string | null;
 }
@@ -95,7 +97,16 @@ export interface MeetingManifest {
   /** Complete audio files in the sink (relative paths). */
   audioFiles: string[];
   resumes: number;
-  final: { progress: number; startedAt: string | null; finishedAt: string | null; lines: number } | null;
+  final: {
+    progress: number;
+    startedAt: string | null;
+    finishedAt: string | null;
+    lines: number;
+    /** Where the final transcript's lines came from: the final transcription pass, or the live lines when that pass failed. */
+    source?: "final" | "live";
+    /** Why the final transcription pass failed, when the live lines stood in for it. */
+    asrError?: string | null;
+  } | null;
   outputs: MeetingOutputs;
   /** Model spend so far (absent in older manifests). */
   usage?: MeetingUsage;

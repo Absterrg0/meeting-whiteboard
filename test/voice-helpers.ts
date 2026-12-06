@@ -27,6 +27,8 @@ export class FakeAsr implements AsrApi {
   utterances = 0;
   finalTracks: FinalTrack[] = [];
   fail = false;
+  /** The final transcription job ends in an error (the worker restarted and lost it). */
+  failFinal = false;
   private jobs = new Map<string, FinalJobView>();
 
   async utterance(pcm: Buffer): Promise<UtteranceResult> {
@@ -48,7 +50,8 @@ export class FakeAsr implements AsrApi {
       });
     }
     const id = `job${this.jobs.size + 1}`;
-    this.jobs.set(id, { id, status: "done", progress: 1, lines: lines.sort((a, b) => a.start - b.start) });
+    if (this.failFinal) this.jobs.set(id, { id, status: "error", progress: 0.4, error: "unknown job (worker restarted)" });
+    else this.jobs.set(id, { id, status: "done", progress: 1, lines: lines.sort((a, b) => a.start - b.start) });
     return id;
   }
 

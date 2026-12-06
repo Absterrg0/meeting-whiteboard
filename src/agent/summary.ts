@@ -177,6 +177,60 @@ export class Summarizer {
   }
 }
 
+export type Summarize = (input: SummaryInput) => Promise<SummaryResult>;
+
+export interface SummaryRetry {
+  /** Tries of the main model before the fallback. */
+  attempts: number;
+  /** Wait before try 2, try 3, ... (the last value repeats). */
+  backoffMs: number[];
+  sleep?: (ms: number) => Promise<void>;
+  log?: (message: string) => void;
+}
+
+export const DEFAULT_SUMMARY_RETRY: SummaryRetry = { attempts: 3, backoffMs: [3000, 15_000] };
+
+/**
+ * The notes call must not be lost to a bad minute at the provider: the main model is tried
+ * `attempts` times with a wait in between (on top of the SDK's own retries of a single request),
+ * then the fallback model once. Throws the last error only when all of that failed.
+ */
+export function summarizeWithRetry(main: Summarize, fallback: Summarize | null, retry: SummaryRetry = DEFAULT_SUMMARY_RETRY): Summarize {
+  const sleep = retry.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  return async (input) => {
+    let last: unknown;
+    for (let i = 0; i < retry.attempts; i++) {
+      if (i > 0) await sleep(retry.backoffMs[Math.min(i - 1, retry.backoffMs.length - 1)] ?? 0);
+      try {
+        return await main(input);
+      } catch (e) {
+        if (input.signal?.aborted) throw e;
+        last = e;
+        retry.log?.(`summary attempt ${i + 1} of ${retry.attempts} failed: ${(e as Error).message}`);
+      }
+    }
+    if (!fallback) throw last;
+    try {
+      return await fallback(input);
+    } catch (e) {
+      retry.log?.(`summary fallback failed: ${(e as Error).message}`);
+      throw new Error(`${(last as Error).message}; fallback: ${(e as Error).message}`);
+    }
+  };
+}
+
+/**
+ * SUMMARY_FALLBACK_MODEL, or the small model of the main model's provider, which needs no extra
+ * key. Null with SUMMARY_FALLBACK_MODEL=off, or when the fallback would be the main model again.
+ */
+export function summaryFallbackModel(main: string, env: string | undefined = process.env.SUMMARY_FALLBACK_MODEL): string | null {
+  const v = env?.trim();
+  if (v === "off") return null;
+  const ref = parseModel(main);
+  const fallback = parseModel(v || (ref.provider === "anthropic" ? "anthropic/claude-haiku-5-5" : "openai/gpt-6-luna")).spec;
+  return fallback === ref.spec ? null : fallback;
+}
+
 export function summaryConfigFromEnv(vocabulary = ""): SummaryConfig {
   const e = process.env.SUMMARY_EFFORT;
   return {

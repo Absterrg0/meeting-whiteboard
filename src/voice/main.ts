@@ -99,8 +99,8 @@ async function main() {
   const policy = policyFromEnv(env);
   if (!policy.guildId) log("warn", "DISCORD_GUILD_ID is not set: any guild Kakashi is in can be recorded");
 
-  const agent = agentSetup();
-  log(agent.summarizer ? "info" : "warn", agent.summarizer ? `notes after the call: ${agent.summarizer.config.model} (${agent.summarizer.config.effort}); vocabulary ${agent.vocabTerms} terms` : "notes after the call are off: no API key for SUMMARY_MODEL, or SUMMARY_MODEL=off. Transcripts are still recorded.");
+  const agent = agentSetup(env, (m) => log("warn", m));
+  log(agent.summarizer ? "info" : "warn", agent.summarizer ? `notes after the call: ${agent.summarizer.config.model} (${agent.summarizer.config.effort}), fallback ${agent.summaryFallback ?? "none"}; vocabulary ${agent.vocabTerms} terms` : "notes after the call are off: no API key for SUMMARY_MODEL, or SUMMARY_MODEL=off. Transcripts are still recorded.");
   if (agent.note) log(agent.defaultDoc === "live" ? "warn" : "info", `live doc unavailable: ${agent.note}`);
   else log("info", `live doc: ${agent.defaultDoc === "live" ? "on for every meeting (VOICE_DOC=live)" : 'only for meetings started with doc: "live"'}; scribe ${configFromEnv().model}, editor ${configFromEnv().editorModel}`);
   const liveSecret = env.LIVE_SECRET?.trim() ?? "";
@@ -125,7 +125,7 @@ async function main() {
     agent: agent.make,
     agentNote: agent.note,
     defaultDoc: agent.defaultDoc,
-    summarize: agent.summarizer ? (input) => agent.summarizer!.run(input) : null,
+    summarize: agent.summarize,
     checkChannel: async (guildId, channelId) => {
       const why = checkStatic(policy, guildId, channelId);
       if (why || !gateway) return why;
