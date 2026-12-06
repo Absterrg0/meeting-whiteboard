@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyUsage } from "../src/agent/llm.js";
-import { groundSummary, summaryContext, summaryMarkdown, summaryRequest, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
+import { groundSummary, missingSpeakers, summaryContext, summaryMarkdown, summaryRequest, withSpeakers, type MeetingSummary, type SummaryDraft, type SummaryInput } from "../src/agent/summary.js";
 import { emptyState, type DocState } from "../src/core/types.js";
-import { compareArms, findState, gradeNotesCheck, gradeStored, loadCases, loadStored, notesEvalConfig, planCalls, planStored, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
+import { compareArms, findState, gradeNotesCheck, gradeStored, loadCases, loadStored, notesEvalConfig, planCalls, planStored, runNotesEval, stopAtUsageLimit, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
 import { agentSetup } from "../src/voice/setup.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -259,5 +259,85 @@ describe("notes eval: the prompt it measures is the one the service sends", () =
     for (const term of ["## Team vocabulary", "Brindlewick", '"brindel wick"', "Orrery Sync", "Quillfeather"]) expect(sent.system).toContain(term);
     // --model and --effort change only those.
     expect(notesEvalConfig(env, "anthropic/claude-haiku-5-5", "high")).toEqual({ ...service, model: "anthropic/claude-haiku-5-5", effort: "high" });
+  });
+});
+
+describe("notes eval: a report can be graded again with no notes call", () => {
+  const [c] = loadCases(ROOT, ["notes-standup"]);
+  const kase = c!;
+  // The standup notes of run A of the second paid check, Tamsin's section missing, with a reason nobody said.
+  const RAW: SummaryDraft = {
+    kind: "standup",
+    topics: [
+      { heading: "Okello", points: ["Done: the retry logic."] },
+      { heading: "Brigid", points: ["Blocked: no access to the runner dashboard."] },
+      { heading: "Yusra", points: ["Next: the settings page redesign."] },
+    ],
+    decisions: [{ text: "Ship 4.2 next Monday.", reason: { text: "Marketing asked for it.", evidence: { ts: "00:02:48", quote: "marketing asked for a monday release" } }, status: "firm", rejected: [], evidence: { ts: "00:02:48", quote: "Then 4.2 moves to next Monday" } }],
+    actionItems: [],
+    declined: [],
+    openQuestions: [],
+    tldr: "t",
+  };
+  const SPEAKERS = { people: [{ name: "Tamsin", points: [{ text: "Done: reviewed the Q1 roadmap draft.", evidence: { ts: "00:02:18", quote: "I reviewed the Q1 roadmap draft yesterday" } }] }] };
+  const llm = kase.checks.filter((k) => k.type === "llm");
+  const verdicts = llm.map((k) => ({ id: k.id, type: "llm" as const, desc: k.desc, pass: true, reason: "stored" }));
+
+  it("keeps the raw answers and the wall time of each notes call in the report", async () => {
+    const raw = { draft: RAW, speakers: null };
+    const run = await runNotesEval([kase], ["transcript"], {
+      summarize: async () => ({ summary: NOTES, markdown: "m", usage: emptyUsage(), model: "fake", raw }),
+      judge: async () => ({ results: [], unsupported: [], usage: emptyUsage() }),
+      stateFor: () => null,
+    });
+    expect(run.reports[0]!.raw).toEqual(raw);
+    expect(run.reports[0]!.notesMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("--from starts from the stored raw answer, so a new check in code is graded without a notes call", () => {
+    // The notes as an older version of the code stored them: the reason kept, Tamsin left out.
+    const old = groundSummary({ ...RAW, decisions: [{ ...RAW.decisions[0]!, reason: null }] }, kase.transcript, summaryContext({ title: kase.title, transcript: kase.transcript, state: null, date: "2026-11-17" }));
+    old.decisionDetails[0]!.reason = "Marketing asked for it.";
+    const report: NotesReport = {
+      name: kase.name, arm: "transcript", stateFile: null, results: verdicts, passed: verdicts.length, total: kase.checks.length, unsupported: [],
+      evidence: { items: 1, verified: 1 }, usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "m", summary: old, markdown: summaryMarkdown(kase.title, old), raw: { draft: RAW, speakers: SPEAKERS },
+    };
+    const [g] = planStored([kase], [report], ["transcript"], "anthropic/claude-sonnet-5-5").grades;
+    // Today's checks on the raw answer: the reason's quote is not in the transcript, and Tamsin gets the stored follow-up's point.
+    expect(g!.summary.decisionDetails[0]).toMatchObject({ text: "Ship 4.2 next Monday.", reason: null });
+    expect(g!.summary.topics.at(-1)).toEqual({ heading: "Tamsin", points: ["Done: reviewed the Q1 roadmap draft."] });
+    expect(g!.reuse).toBeNull();
+    expect(g!.raw).toEqual(report.raw);
+    // With no stored follow-up answer, the visible line, not a model call.
+    const [h] = planStored([kase], [{ ...report, raw: { draft: RAW, speakers: null } }], ["transcript"], "anthropic/claude-sonnet-5-5").grades;
+    expect(h!.summary.topics.at(-1)!.points[0]).toMatch(/^Tamsin spoke for 40% of the words, and these notes have nothing from them/);
+  });
+
+  it("--rejudge judges notes that came out the same, to measure the judge apart from the notes", () => {
+    const summary = groundSummary(RAW, kase.transcript, summaryContext({ title: kase.title, transcript: kase.transcript, state: null, date: "2026-11-17" }));
+    const fixed = withSpeakers(summary, kase.transcript, missingSpeakers(summary, kase.transcript), SPEAKERS);
+    const report: NotesReport = {
+      name: kase.name, arm: "transcript", stateFile: null, results: verdicts, passed: verdicts.length, total: kase.checks.length, unsupported: [],
+      evidence: { items: 1, verified: 1 }, usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "m", summary: fixed, markdown: summaryMarkdown(kase.title, fixed), raw: { draft: RAW, speakers: SPEAKERS },
+    };
+    const [same] = planStored([kase], [report], ["transcript"], "anthropic/claude-sonnet-5-5").grades;
+    expect(same!.reuse).not.toBeNull();
+    const [again] = planStored([kase], [report], ["transcript"], "anthropic/claude-sonnet-5-5", { rejudge: true }).grades;
+    expect(again!.reuse).toBeNull();
+    expect(again!.why).toEqual(["judged again (--rejudge)"]);
+    expect(again!.summary).toEqual(same!.summary);
+  });
+
+  it("stops every later call once the account's usage limit is reached", async () => {
+    let calls = 0;
+    const call = stopAtUsageLimit(async (n: number) => {
+      calls++;
+      if (n === 2) throw new Error("You have reached your specified API usage limits.");
+      return n;
+    });
+    expect(await call(1)).toBe(1);
+    await expect(call(2)).rejects.toThrow(/usage limits/);
+    await expect(call(3)).rejects.toThrow(/^stopped: You have reached/);
+    expect(calls).toBe(2);
   });
 });
