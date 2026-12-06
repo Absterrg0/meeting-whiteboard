@@ -89,6 +89,8 @@ export interface Usage {
   cacheWriteTokens: number;
   calls: number;
   costUsd: number;
+  /** Output tokens spent thinking (part of outputTokens), when the provider reports them. */
+  thinkingTokens?: number;
   /** True when a model without a known price was used (cost is then a lower bound). */
   unpriced?: boolean;
 }
@@ -125,6 +127,7 @@ interface SdkUsage {
   inputTokens?: number | undefined;
   outputTokens?: number | undefined;
   inputTokenDetails?: { cacheReadTokens?: number | undefined; cacheWriteTokens?: number | undefined; noCacheTokens?: number | undefined };
+  outputTokenDetails?: { reasoningTokens?: number | undefined };
 }
 
 /** Adds one model call's usage (AI SDK shape) to a running total. */
@@ -140,6 +143,8 @@ export function addUsage(total: Usage, u: SdkUsage | undefined, ref: ModelRef, c
   total.cacheWriteTokens += cw;
   total.outputTokens += out;
   total.calls += calls;
+  const thinking = u.outputTokenDetails?.reasoningTokens;
+  if (thinking !== undefined) total.thinkingTokens = (total.thinkingTokens ?? 0) + thinking;
   const p = PRICES[ref.spec];
   if (!p) {
     total.unpriced = true;
@@ -156,6 +161,7 @@ export function mergeUsage(a: Usage, b: Usage): Usage {
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
     calls: a.calls + b.calls,
     costUsd: a.costUsd + b.costUsd,
+    ...(a.thinkingTokens !== undefined || b.thinkingTokens !== undefined ? { thinkingTokens: (a.thinkingTokens ?? 0) + (b.thinkingTokens ?? 0) } : {}),
     ...(a.unpriced || b.unpriced ? { unpriced: true } : {}),
   };
 }

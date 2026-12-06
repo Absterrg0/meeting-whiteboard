@@ -19,7 +19,7 @@ const STANDUP = [
   line(47, "Brigid", "I'm blocked on the CI logs, I don't have access to the runner dashboard."),
   line(79, "Tamsin Hale", "OK. Lorcan should add Brigid to the runner dashboard when he's back."),
   line(125, "Tamsin Hale", "That's not decided. I'll ask marketing and tell you tomorrow."),
-  line(168, "Tamsin Hale", "Then 4.2 moves to next Monday. Okello, can you update the release calendar?"),
+  line(168, "Tamsin Hale", "Then 4.2 moves to next Monday, the login test is too flaky for a Friday. Okello, can you update the release calendar?"),
   line(175, "Okello", "Will do, today."),
   line(182, "Tamsin Hale", "Somebody should write that note to support, we can sort out who later."),
 ];
@@ -33,9 +33,9 @@ const DRAFT: SummaryDraft = {
     { heading: "Empty", points: [] },
   ],
   decisions: [
-    { text: " Ship 4.2 next Monday instead of Friday. ", reason: "The login test is flaky.", status: "firm", rejected: ["Friday: a break would be fixed on the weekend", ""], evidence: ev("00:02:48", "Then 4.2 moves to next Monday") },
-    // The model made the quote up: nobody said this.
-    { text: "Move the standup to 10:00.", reason: null, status: "tentative", rejected: [], evidence: ev("00:01:00", "let's move the standup to ten") },
+    { text: " Ship 4.2 next Monday instead of Friday. ", reason: { text: "The login test is flaky.", evidence: ev("00:02:48", "the login test is too flaky") }, status: "firm", rejected: ["Friday: a break would be fixed on the weekend", ""], evidence: ev("00:02:48", "Then 4.2 moves to next Monday") },
+    // The model made the quote up: nobody said this. The reason's quote was not said either.
+    { text: "Move the standup to 10:00.", reason: { text: "Mornings are busy.", evidence: ev("00:01:00", "mornings are too busy for us") }, status: "tentative", rejected: [], evidence: ev("00:01:00", "let's move the standup to ten") },
     { text: "  ", reason: null, status: "firm", rejected: [], evidence: ev("00:00:00", "x") },
   ],
   actionItems: [
@@ -107,7 +107,9 @@ describe("notes: the draft checked against the transcript", () => {
   it("drops empty entries, trims, and carries what code knows about the call", () => {
     expect(s).toMatchObject({ version: 2, kind: "standup", tldr: "The release moves to Monday.", date: "2026-11-17", attendees: ["Okello", "Brigid", "Tamsin Hale"], durationSec: 197, nextSteps: [] });
     expect(s.topics).toEqual([{ heading: "Okello", points: ["Done: the retry logic."] }]);
-    expect(s.decisionDetails[0]).toMatchObject({ reason: "The login test is flaky.", status: "firm", rejected: ["Friday: a break would be fixed on the weekend"] });
+    expect(s.decisionDetails[0]).toMatchObject({ reason: "The login test is flaky.", reasonEvidence: { ts: "00:02:48", speaker: "Tamsin Hale" }, status: "firm", rejected: ["Friday: a break would be fixed on the weekend"] });
+    // A reason whose quote nobody said is dropped; the decision stays.
+    expect(s.decisionDetails[1]).toMatchObject({ text: "Move the standup to 10:00.", reason: null, reasonEvidence: null });
     expect(s.openQuestions).toEqual(["Is the middle plan called Team or Plus?"]);
     expect(s.coverage).toEqual({ lines: 7, failedUtterances: 0, transcript: "final" });
   });
@@ -236,7 +238,7 @@ describe("notes: the page as markdown", () => {
     expect(md).toContain("- [ ] **Lorcan** (assigned, not confirmed): Add Brigid to the runner dashboard `00:01:19`");
     expect(md).toContain("- [ ] Write the note to support `00:03:02`");
     expect(md).toContain("- [ ] **Okello** (assigned, not confirmed): Send finance a build (due Thursday, 2026-11-19) (quote not found in the transcript)");
-    expect(md).toContain("- Ship 4.2 next Monday instead of Friday. `00:02:48`\n  - Why: The login test is flaky.\n  - Not chosen: Friday: a break would be fixed on the weekend");
+    expect(md).toContain("- Ship 4.2 next Monday instead of Friday. `00:02:48`\n  - Why: The login test is flaky. `00:02:48`\n  - Not chosen: Friday: a break would be fixed on the weekend");
     expect(md).toContain("- Move the standup to 10:00. (tentative) (quote not found in the transcript)");
   });
 
@@ -301,7 +303,7 @@ describe("notes: one call, from the model's answer to the stored summary", () =>
     expect(r.markdown).toContain("## Action items");
     // The model saw the transcript with its timestamps, which is what the quotes are checked against.
     const sent = JSON.stringify(model.doGenerateCalls[0]!.prompt);
-    expect(sent).toContain("[00:02:48] Tamsin Hale: Then 4.2 moves to next Monday.");
+    expect(sent).toContain("[00:02:48] Tamsin Hale: Then 4.2 moves to next Monday, the login test");
     // No live-notes block for a call without the live doc.
     expect(sent).not.toContain("<live_notes>");
   });

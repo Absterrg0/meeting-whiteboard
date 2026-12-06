@@ -8,6 +8,8 @@
  *    an item whose quote is not found stays in the notes, marked as unverified (evidence: null);
  *  - an action item's owner must be a speaker or a name said in the call;
  *  - a due date must have been said, and is resolved to a calendar date when the words name one day;
+ *  - a decision's reason cites its own line, and is dropped (the decision stays) when that quote is
+ *    not found;
  *  - a decision whose text or quote says it holds "for now", "not yet" or is to be revisited is
  *    tentative, whatever status the model gave it.
  *
@@ -60,7 +62,10 @@ export const SummarySchema = z.object({
     .array(
       z.object({
         text: z.string().describe("The decision as it stood at the end of the call, one sentence."),
-        reason: z.string().nullable().describe("Why, as given in the call; null if no reason was given."),
+        reason: z
+          .object({ text: z.string(), evidence: Evidence })
+          .nullable()
+          .describe("Why, as given in the call, with the line where the reason was said; null if nobody gave a reason."),
         status: z.enum(["firm", "tentative"]).describe("tentative: agreed for now, pending something, or to revisit."),
         rejected: z.array(z.string()).describe("Options that were considered and turned down or replaced, each with its reason in a few words."),
         evidence: Evidence,
@@ -103,7 +108,10 @@ export interface SummaryEvidence {
 
 export interface DecisionDetail {
   text: string;
+  /** null when nobody gave a reason, or when the quote for the reason was not found in the transcript. */
   reason: string | null;
+  /** The line the reason was said in. Absent in notes written before reasons were checked. */
+  reasonEvidence?: SummaryEvidence | null;
   status: "firm" | "tentative";
   rejected: string[];
   /** null: the cited quote was not found in the transcript. */
@@ -178,7 +186,7 @@ Decide what kind of call it was and shape the key points for it:
 ## Decisions
 - A decision is a choice the people in the call made or agreed to. How something works today is a key point, not a decision. An idea nobody picked up is not a decision. An example or a joke is not a proposal.
 - text: the decision as it stood at the end of the call. When it changed during the call, give only the final version.
-- reason: why, as given in the call. null if nobody gave a reason.
+- reason: why, as given in the call, with the evidence for the reason itself (the line where someone said why). null if nobody gave a reason. Code keeps a reason only when its quote is found in the transcript.
 - status: "tentative" when it was agreed for now, not yet, pending something, or to revisit ("keep reads on the primary for now", "do not add it yet"). Otherwise "firm".
 - rejected: the options that were considered and turned down, or decided and later replaced, each with its reason in a few words. Empty if there were none.
 
@@ -190,7 +198,7 @@ Decide what kind of call it was and shape the key points for it:
 - One entry per task.
 - declined: each time someone was asked or offered to take a task and said no: the task, who declined, and the line where they said it. List it also when someone else took the task afterwards. A declined task that nobody took is not an action item.
 
-## Evidence, for every decision, action item and declined task
+## Evidence, for every decision, reason, action item and declined task
 - ts: the timestamp of the one transcript line that best supports it. For an action item, prefer the line where the owner takes it on ("I'll do it"). If they never did, the line where it was given to them. For a declined task, the line where the person said no.
 - quote: 3 to 15 consecutive words copied exactly from that line, in the transcript's own language and script, mishearings included. Do not translate, correct or shorten the words. Code looks the quote up in the transcript, and an item whose quote is not found is shown as unverified.
 
@@ -244,6 +252,8 @@ export interface SummaryResult {
   markdown: string;
   usage: Usage;
   model: string;
+  /** What the model answered before code checked it: the notes call, and the follow-up call for left-out speakers (null when it was not made or failed). */
+  raw?: { draft: SummaryDraft; speakers: SpeakerPoints | null };
 }
 
 /** What code knows about the call besides the transcript. */
@@ -324,7 +334,9 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
       const evidence = evidenceFor(d.evidence).evidence;
       // The model sometimes calls a "for now" decision firm; the words it wrote or quoted say otherwise.
       const status = d.status === "tentative" || hedged(d.text) || hedged(evidence?.quote) ? "tentative" : "firm";
-      return { text: d.text.trim(), reason: d.reason?.trim() || null, status, rejected: clean(d.rejected), evidence };
+      // A reason stays only when its quote is found: one run gave a reason nobody said. The decision stays either way.
+      const why = d.reason?.text.trim() ? evidenceFor(d.reason.evidence).evidence : null;
+      return { text: d.text.trim(), reason: why ? d.reason!.text.trim() : null, reasonEvidence: why, status, rejected: clean(d.rejected), evidence };
     });
 
   // Whether a line is the person's own: decided by its speaker, never by its words.
@@ -380,6 +392,72 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
   };
 }
 
+/** A speaker of a standup who has no topic of their own, with their share of the words said. */
+export interface MissingSpeaker {
+  name: string;
+  share: number;
+}
+
+/**
+ * Speakers of a standup who said a real share of the call and have no topic of their own. The
+ * prompt asks a standup for one topic per person headed by the name, so a missing heading is a
+ * fact code can see. Other kinds of call are written by subject, and their notes rightly name
+ * nobody (in the stored eval notes, a design call's main speaker with half the words is never
+ * named), so they are not checked. A real share is at least half of an equal share, 1 / (2 x
+ * speakers): in the test standup the quietest of four speakers has 17% of the words, and someone
+ * who only says hello stays far under 12.5%.
+ */
+export function missingSpeakers(s: Pick<MeetingSummary, "kind" | "topics">, transcript: SummaryInput["transcript"]): MissingSpeaker[] {
+  if (s.kind !== "standup") return [];
+  const words = new Map<string, number>();
+  let total = 0;
+  for (const u of transcript) {
+    const n = u.text.split(/\s+/).filter(Boolean).length;
+    words.set(u.speaker, (words.get(u.speaker) ?? 0) + n);
+    total += n;
+  }
+  const headings = s.topics.map((t) => norm(t.heading));
+  return [...words]
+    .filter(([name, n]) => total > 0 && n / total >= 1 / (2 * words.size) && !headings.some((h) => sameName(h, norm(name))))
+    .map(([name, n]) => ({ name, share: n / total }));
+}
+
+/** What the follow-up call returns for the speakers the notes left out. */
+export const SpeakerPointsSchema = z.object({
+  people: z.array(
+    z.object({
+      name: z.string(),
+      points: z.array(z.object({ text: z.string().describe('One sentence, starting with "Done:", "Next:" or "Blocked:".'), evidence: Evidence })),
+    }),
+  ),
+});
+export type SpeakerPoints = z.infer<typeof SpeakerPointsSchema>;
+
+export const SPEAKER_PROMPT = `The notes of a standup left out some people. You get only their lines from the call's transcript. For each person, write their own update in plain English, at most 6 points, one sentence each, starting with "Done:", "Next:" or "Blocked:". Ground every point in one of that person's lines: ts is its timestamp, quote is 3 to 15 consecutive words copied exactly from it. Leave out small talk and running the call. Give a person no points when they gave no update of their own.`;
+
+/** The user message of the follow-up call: the left-out speakers' own lines, nothing else. */
+export function speakerRequest(missing: MissingSpeaker[], transcript: SummaryInput["transcript"]): string {
+  return missing.map((m) => [`<person name="${m.name}">`, ...transcript.filter((u) => u.speaker === m.name).map((u) => `[${u.ts}] ${u.text}`), "</person>"].join("\n")).join("\n\n");
+}
+
+/**
+ * The notes with a topic for each left-out speaker: the follow-up call's points whose quote is
+ * found in that speaker's own lines, or, when none are (the call failed or returned nothing),
+ * a line saying the person spoke and the notes have nothing from them.
+ */
+export function withSpeakers(s: MeetingSummary, transcript: SummaryInput["transcript"], missing: MissingSpeaker[], answer: SpeakerPoints | null): MeetingSummary {
+  const topics = [...s.topics];
+  for (const m of missing) {
+    const theirs: Utterance[] = transcript.flatMap((u, idx) => (u.speaker === m.name ? [{ ...u, idx }] : []));
+    const got = answer?.people.find((p) => sameName(norm(p.name), norm(m.name)));
+    const points = (got?.points ?? [])
+      .filter((p) => p.text.trim() && ground(p.evidence.ts.trim().replace(/^\[|\]$/g, ""), p.evidence.quote.trim().replace(/^["“”']+|["“”']+$/g, ""), theirs).ok)
+      .map((p) => p.text.trim());
+    topics.push({ heading: m.name, points: points.length ? points : [`${m.name} spoke for ${Math.round(m.share * 100)}% of the words, and these notes have nothing from them. See the transcript.`] });
+  }
+  return { ...s, topics };
+}
+
 /** Items whose cited quote was not found in the transcript. */
 export function unverifiedCount(s: Pick<MeetingSummary, "decisionDetails" | "actionItems">): number {
   return s.decisionDetails.filter((d) => !d.evidence).length + s.actionItems.filter((a) => !a.evidence).length;
@@ -408,7 +486,7 @@ export function summaryMarkdown(title: string, s: MeetingSummary): string {
     out.push("## Decisions", "");
     for (const d of s.decisionDetails) {
       out.push(`- ${d.text}${d.status === "tentative" ? " (tentative)" : ""}${cite(d.evidence)}`);
-      if (d.reason) out.push(`  - Why: ${d.reason}`);
+      if (d.reason) out.push(`  - Why: ${d.reason}${d.reasonEvidence ? ` \`${d.reasonEvidence.ts}\`` : ""}`);
       for (const r of d.rejected) out.push(`  - Not chosen: ${r}`);
     }
     out.push("");
@@ -476,8 +554,30 @@ export class Summarizer {
       abortSignal: input.signal,
     });
     addUsage(usage, res.usage, ref);
-    const summary = groundSummary(res.output, input.transcript, summaryContext(input, this.config.timeZone));
-    return { summary, markdown: summaryMarkdown(input.title, summary), usage, model: ref.spec };
+    let summary = groundSummary(res.output, input.transcript, summaryContext(input, this.config.timeZone));
+    // At most one more call, and only when a standup left someone out.
+    const missing = missingSpeakers(summary, input.transcript);
+    let speakers: SpeakerPoints | null = null;
+    if (missing.length) {
+      try {
+        const more = await generateText({
+          model: languageModel(ref),
+          instructions: { role: "system", content: SPEAKER_PROMPT },
+          prompt: speakerRequest(missing, input.transcript),
+          output: Output.object({ schema: SpeakerPointsSchema }),
+          providerOptions: providerOptions(ref, this.config.effort, { cache: false }),
+          maxOutputTokens: 4000,
+          abortSignal: input.signal,
+        });
+        addUsage(usage, more.usage, ref);
+        speakers = more.output;
+      } catch (e) {
+        // The notes stand without it: withSpeakers writes the visible line instead.
+        if (input.signal?.aborted) throw e;
+      }
+      summary = withSpeakers(summary, input.transcript, missing, speakers);
+    }
+    return { summary, markdown: summaryMarkdown(input.title, summary), usage, model: ref.spec, raw: { draft: res.output, speakers } };
   }
 }
 

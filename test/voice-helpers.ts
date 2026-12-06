@@ -119,7 +119,7 @@ export function fakeNotes(input: SummaryInput, opts: { model?: string; owner?: s
   const draft: SummaryDraft = {
     kind: "planning",
     topics: [{ heading: "Release", points: ["4.2 ships on Monday."] }],
-    decisions: [{ text: "Ship 4.2 on Monday.", reason: "The login test is flaky.", status: "firm", rejected: ["Friday: a break would be fixed on the weekend"], evidence: cite(first) }],
+    decisions: [{ text: "Ship 4.2 on Monday.", reason: { text: "The login test is flaky.", evidence: cite(first) }, status: "firm", rejected: ["Friday: a break would be fixed on the weekend"], evidence: cite(first) }],
     actionItems: [{ task: "Update the release calendar", owner, due: null, dueSaid: null, evidence: cite(theirs) }],
     declined: [],
     openQuestions: [],

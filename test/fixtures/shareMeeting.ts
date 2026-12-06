@@ -79,7 +79,7 @@ export const FIXTURE_DRAFT: SummaryDraft = {
   decisions: [
     {
       text: "Keep the notes in a private GitHub repo, with Vercel building a static page per meeting.",
-      reason: "People can open a page from Discord without an account.",
+      reason: { text: "People can open a page from Discord without an account.", evidence: { ts: "00:00:12", quote: "that people can open from Discord" } },
       status: "firm",
       rejected: ["Notion: it needs an account for everyone"],
       evidence: { ts: "00:01:06", quote: "Agreed, GitHub repo plus Vercel" },

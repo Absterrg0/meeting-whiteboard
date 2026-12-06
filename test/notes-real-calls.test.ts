@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 import { setModelFactory } from "../src/agent/llm.js";
-import { Summarizer, type SummaryDraft, type SummaryResult } from "../src/agent/summary.js";
+import { missingSpeakers, Summarizer, type SummaryDraft, type SummaryResult } from "../src/agent/summary.js";
 import { loadCases } from "../src/eval-notes.js";
 
 const transcript = (name: string) => loadCases(resolve(import.meta.dirname, ".."), [name])[0]!.transcript;
@@ -265,5 +265,121 @@ describe('a decision made "for now" or "not yet" is tentative, whatever the mode
     const { system } = summaryRequest({ model: "anthropic/claude-sonnet-5-5", effort: "medium" }, { title: "t", transcript: transcript("long-60"), state: null });
     expect(system).toContain('("keep reads on the primary for now", "do not add it yet")');
     expect(system).toContain("Once a change was accepted, do not call it a proposal.");
+  });
+});
+
+/** A notes call whose fake model answers each request with the next of `answers` (the notes, then the follow-up), and fails when it runs out. */
+async function notesSeq(name: string, answers: unknown[]): Promise<{ result: SummaryResult; prompts: string[] }> {
+  const prompts: string[] = [];
+  const model = new MockLanguageModelV4({
+    doGenerate: async (opts) => {
+      prompts.push(JSON.stringify(opts.prompt));
+      const next = answers.shift();
+      if (next === undefined) throw new Error("overloaded");
+      return {
+        content: [{ type: "text", text: JSON.stringify(next) }],
+        finishReason: { unified: "stop", raw: "end_turn" },
+        usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 5, text: 3, reasoning: 2 } },
+        warnings: [],
+      };
+    },
+  });
+  setModelFactory(() => model);
+  const result = await new Summarizer({ model: "anthropic/claude-sonnet-5-5", effort: "medium" }).run({ title: name, transcript: transcript(name), state: null });
+  return { result, prompts };
+}
+
+describe("a decision's reason stays only with a quote code finds in the transcript", () => {
+  // long-60, run A of the second paid check: the decisions and reasons the model wrote, now with the line each reason was said in.
+  const dec = (text: string, reason: { text: string; evidence: { ts: string; quote: string } } | null, e: { ts: string; quote: string }) => ({ text, reason, status: "firm" as const, rejected: [], evidence: e });
+  const KAFKA = "Drop Kafka and the consumer; the ingest API writes to TimescaleDB through a durable local batch writer.";
+  const FLEET = "Remove the fleet-enrollment service from the target architecture; provisioning stays in the existing device registry.";
+
+  it("long-60: a reason said in the call is kept with its line; one whose quote nobody said is dropped and the decision stays", async () => {
+    const r = await notes(
+      "long-60",
+      draft({
+        decisions: [
+          dec(KAFKA, { text: "Replay measurements showed Kafka is not justified for this volume and the team cannot support it.", evidence: ev("00:52:00", "Kafka is not justified for this volume") }, ev("00:52:00", "Reverse the accepted Kafka choice")),
+          dec("Do not add Redis for now.", { text: "The load test has a long tail and Redis has not helped in the test.", evidence: ev("00:43:00", "The load test has a long tail") }, ev("00:43:00", "Redis has not helped in the test, so do not add it yet")),
+          // A reason nobody gave, with a quote the model made up for it.
+          dec(FLEET, { text: "The service is no longer needed.", evidence: ev("00:59:00", "the service is no longer needed") }, ev("00:59:00", "remove fleet enrollment from the target architecture")),
+        ],
+      }),
+    );
+    expect(r.summary.decisionDetails.map((d) => [d.reason, d.reasonEvidence?.ts ?? null, d.reasonEvidence?.speaker ?? null])).toEqual([
+      ["Replay measurements showed Kafka is not justified for this volume and the team cannot support it.", "00:52:00", "Cal"],
+      ["The load test has a long tail and Redis has not helped in the test.", "00:43:00", "Noor"],
+      [null, null, null],
+    ]);
+    // Every decision stays, with its own quote checked as before.
+    expect(r.summary.decisions).toEqual([KAFKA, "Do not add Redis for now.", FLEET]);
+    expect(r.summary.decisionDetails.every((d) => d.evidence)).toBe(true);
+    expect(r.markdown).toContain("  - Why: Replay measurements showed Kafka is not justified for this volume and the team cannot support it. `00:52:00`");
+    expect(r.markdown).not.toContain("The service is no longer needed.");
+  });
+
+  it("code checks that the words were said, not that they are a reason: the restated reason with Noor's line at 00:57:00 is kept", async () => {
+    const r = await notes("long-60", draft({ decisions: [dec(FLEET, { text: "The service is no longer needed.", evidence: ev("00:57:00", "We also no longer need the fleet-enrollment service") }, ev("00:59:00", "remove fleet enrollment from the target architecture"))] }));
+    expect(r.summary.decisionDetails[0]).toMatchObject({ reason: "The service is no longer needed.", reasonEvidence: { ts: "00:57:00", speaker: "Noor" } });
+  });
+});
+
+describe("a standup speaker the notes left out", () => {
+  // notes-standup, run A of the second paid check: Tamsin (40% of the words) has no section; her update at 00:02:18 is missing.
+  const RUN_A_TOPICS = [
+    { heading: "Okello", points: ["Done: finished and merged the retry logic for the invoice export.", "Next: CSV column mapping, splitting the tax column in two as finance asked.", "Next: a build for finance to try by Thursday; not blocked."] },
+    { heading: "Brigid", points: ["Done: spent yesterday on the flaky login test, which fails about one run in ten on CI and never locally.", "Next: keep working on the flaky test, with Yusra pairing after lunch.", "Blocked: no access to the CI runner dashboard; Lorcan owns the runners."] },
+    { heading: "Yusra", points: ["Done: onboarding email copy is finished and with legal.", "Next: start the settings page redesign.", "Blocked: needs the final plan names, Team or Plus for the middle plan, to finish the pricing table; will use a placeholder meanwhile."] },
+  ];
+  // Her name is in an action item, so "named nowhere in the notes" would not have caught it.
+  const RUN_A = draft({ kind: "standup", topics: RUN_A_TOPICS, actionItems: [item("Message Lorcan about adding Brigid to the runner dashboard", "Tamsin", "today", ev("00:01:19", "I'll message him after this."))] });
+  const TAMSIN = {
+    people: [
+      {
+        name: "Tamsin",
+        points: [
+          { text: "Done: reviewed the Q1 roadmap draft.", evidence: ev("00:02:18", "I reviewed the Q1 roadmap draft yesterday") },
+          { text: "Next: in interviews most of the afternoon.", evidence: ev("00:02:18", "today I'm in interviews most of the afternoon") },
+          // Okello's words, not hers: not kept.
+          { text: "Done: merged the retry logic.", evidence: ev("00:00:20", "Yesterday I finished the retry logic") },
+        ],
+      },
+    ],
+  };
+
+  it("finds Tamsin in run A and nobody in run B, and checks only standups", () => {
+    const lines = transcript("notes-standup");
+    const missing = missingSpeakers(RUN_A, lines);
+    expect(missing.map((m) => [m.name, Math.round(m.share * 100)])).toEqual([["Tamsin", 40]]);
+    // Run B had a section for each of the four.
+    expect(missingSpeakers({ kind: "standup", topics: [...RUN_A_TOPICS, { heading: "Tamsin", points: ["Done: reviewed the Q1 roadmap draft."] }] }, lines)).toEqual([]);
+    expect(missingSpeakers({ ...RUN_A, kind: "design" }, lines)).toEqual([]);
+  });
+
+  it("one follow-up call sees only her lines; points whose quote is in her own lines are merged", async () => {
+    const { result, prompts } = await notesSeq("notes-standup", [RUN_A, TAMSIN]);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("[00:02:18] Mine: I reviewed the Q1 roadmap draft yesterday");
+    expect(prompts[1]).not.toContain("Yesterday I finished the retry logic");
+    expect(result.summary.topics.at(-1)).toEqual({ heading: "Tamsin", points: ["Done: reviewed the Q1 roadmap draft.", "Next: in interviews most of the afternoon."] });
+    // Both calls are in the usage, thinking included, and the raw answers are kept for --from.
+    expect(result.usage).toMatchObject({ calls: 2, thinkingTokens: 4 });
+    expect(result.raw).toEqual({ draft: RUN_A, speakers: TAMSIN });
+    // Kurama's fields keep their shape.
+    expect(result.summary.topics.every((t) => typeof t.heading === "string" && t.points.every((p) => typeof p === "string"))).toBe(true);
+  });
+
+  it("when the follow-up call fails, the notes say she spoke and they have nothing from her", async () => {
+    const { result, prompts } = await notesSeq("notes-standup", [RUN_A]);
+    expect(prompts).toHaveLength(2);
+    expect(result.summary.topics.at(-1)).toEqual({ heading: "Tamsin", points: ["Tamsin spoke for 40% of the words, and these notes have nothing from them. See the transcript."] });
+    expect(result.markdown).toContain("### Tamsin\n\n- Tamsin spoke for 40% of the words");
+    expect(result.raw!.speakers).toBeNull();
+  });
+
+  it("no follow-up call when nobody is left out", async () => {
+    const { prompts } = await notesSeq("notes-standup", [{ ...RUN_A, topics: [...RUN_A_TOPICS, { heading: "Tamsin", points: ["Done: reviewed the Q1 roadmap draft."] }] }]);
+    expect(prompts).toHaveLength(1);
   });
 });

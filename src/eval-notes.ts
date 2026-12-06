@@ -445,7 +445,7 @@ export function draftFromStored(s: MeetingSummary): SummaryDraft {
   return {
     kind: s.kind,
     topics: s.topics,
-    decisions: s.decisionDetails.map((d) => ({ text: d.text, reason: d.reason, status: d.status, rejected: d.rejected, evidence: ev(d.evidence) })),
+    decisions: s.decisionDetails.map((d) => ({ text: d.text, reason: d.reason ? { text: d.reason, evidence: ev(d.reasonEvidence ?? null) } : null, status: d.status, rejected: d.rejected, evidence: ev(d.evidence) })),
     actionItems: s.actionItems.map((a) => ({ task: a.task, owner: a.owner, due: a.due, dueSaid: a.due, evidence: ev(a.evidence) })),
     declined: (s.declined ?? []).map((d) => ({ task: d.task, by: d.by, evidence: ev(d.evidence) })),
     openQuestions: s.openQuestions,

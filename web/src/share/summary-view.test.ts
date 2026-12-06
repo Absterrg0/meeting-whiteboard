@@ -11,7 +11,7 @@ import { SummaryView } from "./ShareApp";
 
 const LINES = [
   { t: 79, ts: "00:01:19", speaker: "Tamsin", text: "OK. Lorcan should add Brigid to the runner dashboard when he's back." },
-  { t: 168, ts: "00:02:48", speaker: "Tamsin", text: "Then 4.2 moves to next Monday. Okello, can you update the release calendar?" },
+  { t: 168, ts: "00:02:48", speaker: "Tamsin", text: "Then 4.2 moves to next Monday, the login test is too flaky. Okello, can you update the release calendar?" },
   { t: 175, ts: "00:02:55", speaker: "Okello", text: "Will do, today." },
   { t: 185, ts: "00:03:05", speaker: "Okello", text: "No, I can't take the support note this week." },
 ];
@@ -20,7 +20,7 @@ const V2 = groundSummary(
     kind: "standup",
     topics: [{ heading: "Okello", points: ["Done: the retry logic."] }],
     decisions: [
-      { text: "Ship 4.2 next Monday.", reason: "The login test is flaky.", status: "firm", rejected: ["Friday"], evidence: { ts: "00:02:48", quote: "Then 4.2 moves to next Monday" } },
+      { text: "Ship 4.2 next Monday.", reason: { text: "The login test is flaky.", evidence: { ts: "00:02:48", quote: "the login test is too flaky" } }, status: "firm", rejected: ["Friday"], evidence: { ts: "00:02:48", quote: "Then 4.2 moves to next Monday" } },
       { text: "Move the standup to 10:00.", reason: null, status: "tentative", rejected: [], evidence: { ts: "00:01:00", quote: "let's move the standup to ten" } },
     ],
     actionItems: [
