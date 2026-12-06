@@ -105,7 +105,15 @@ class BakeoffEngine(Engine):
         # The Hinglish fine-tune was trained without timestamp tokens: asked for them, it loops.
         # Without them a window comes back as one segment, which the final pass assigns to the
         # utterance its middle falls in.
-        return super()._options(preset, tokenizer, timestamps and not self.no_timestamps, max_new_tokens)
+        opts = super()._options(preset, tokenizer, timestamps and not self.no_timestamps, max_new_tokens)
+        if self.mixedcode_id is not None:
+            # The model also writes <|mixedcode|> in its output, and the engine reads any id past
+            # the timestamp base as a timestamp (51866 = "30.02 s"), so the text after it was lost.
+            import dataclasses
+
+            extra = list(opts.suppress_tokens) + [self.mixedcode_id]
+            opts = opts._replace(suppress_tokens=extra) if hasattr(opts, "_replace") else dataclasses.replace(opts, suppress_tokens=extra)
+        return opts
 
     # Per-speaker memory: the final pass transcribes one speaker's track at a time, on the
     # worker thread, chunk by chunk (live utterances may run in between, on the same thread, so
