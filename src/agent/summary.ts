@@ -26,6 +26,7 @@
  * types, because readers parse them by name: tldr, topics, decisions (strings), actionItems
  * ({task, owner, due}), openQuestions, nextSteps. Everything new is in new fields.
  */
+import { resolve } from "node:path";
 import { generateText, Output } from "ai";
 import { z } from "zod";
 import { ground, normalize } from "../core/grounding.js";
@@ -34,6 +35,7 @@ import { toMarkdown } from "../core/render.js";
 import type { DocState, Utterance } from "../core/types.js";
 import { isTimeZone, localDate, resolveDue, weekdayOf } from "./dates.js";
 import { addUsage, emptyUsage, languageModel, parseModel, providerOptions, type Effort, type Usage } from "./llm.js";
+import { loadVocabulary, vocabularyPrompt } from "./vocab.js";
 
 export const MEETING_KINDS = ["design", "standup", "customer", "planning", "general"] as const;
 export type MeetingKind = (typeof MEETING_KINDS)[number];
@@ -534,16 +536,18 @@ export function summaryFallbackModel(main: string, env: string | undefined = pro
 }
 
 /**
- * SUMMARY_MODEL (default Sonnet 5.5), SUMMARY_EFFORT (default medium: this one call is the
- * product) and TEAM_TIMEZONE (default UTC; an unknown zone falls back to UTC).
+ * The notes call as the service makes it, and as the eval measures it: SUMMARY_MODEL (default
+ * Sonnet 5.5), SUMMARY_EFFORT (default medium: this one call is the product), TEAM_TIMEZONE
+ * (default UTC; an unknown zone falls back to UTC) and the team vocabulary (VOCAB, then
+ * ASR_VOCAB_FILE or config/vocabulary.txt).
  */
-export function summaryConfigFromEnv(vocabulary = ""): SummaryConfig {
-  const e = process.env.SUMMARY_EFFORT;
-  const tz = process.env.TEAM_TIMEZONE?.trim();
+export function summaryConfigFromEnv(env: NodeJS.ProcessEnv = process.env): SummaryConfig {
+  const e = env.SUMMARY_EFFORT;
+  const tz = env.TEAM_TIMEZONE?.trim();
   return {
-    model: process.env.SUMMARY_MODEL?.trim() || "anthropic/claude-sonnet-5-5",
+    model: env.SUMMARY_MODEL?.trim() || "anthropic/claude-sonnet-5-5",
     effort: e === "low" || e === "high" ? e : "medium",
-    vocabulary,
+    vocabulary: vocabularyPrompt(loadVocabulary(env, resolve("config/vocabulary.txt"))),
     timeZone: tz && isTimeZone(tz) ? tz : "UTC",
   };
 }

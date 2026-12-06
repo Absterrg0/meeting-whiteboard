@@ -269,22 +269,14 @@ describe("notes: what the model is asked", () => {
     for (const phrase of ["standup:", '"Done:", "Next:" or "Blocked:"', "customer:", "What they asked for", "What we committed to", "copied exactly from that line", "## Team vocabulary"]) expect(system).toContain(phrase);
   });
 
-  it("defaults to Sonnet 5.5 at medium effort in UTC; SUMMARY_MODEL, SUMMARY_EFFORT and TEAM_TIMEZONE override", () => {
-    const keys = ["SUMMARY_MODEL", "SUMMARY_EFFORT", "TEAM_TIMEZONE"] as const;
-    const keep = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-    try {
-      for (const k of keys) delete process.env[k];
-      expect(summaryConfigFromEnv()).toMatchObject({ model: "anthropic/claude-sonnet-5-5", effort: "medium", timeZone: "UTC" });
-      Object.assign(process.env, { SUMMARY_MODEL: "anthropic/claude-haiku-5-5", SUMMARY_EFFORT: "low", TEAM_TIMEZONE: "Asia/Kolkata" });
-      expect(summaryConfigFromEnv("v")).toEqual({ model: "anthropic/claude-haiku-5-5", effort: "low", vocabulary: "v", timeZone: "Asia/Kolkata" });
-      Object.assign(process.env, { SUMMARY_EFFORT: "high", TEAM_TIMEZONE: "Mars/Olympus" });
-      expect(summaryConfigFromEnv()).toMatchObject({ effort: "high", timeZone: "UTC" });
-    } finally {
-      for (const k of keys) {
-        if (keep[k] === undefined) delete process.env[k];
-        else process.env[k] = keep[k];
-      }
-    }
+  it("defaults to Sonnet 5.5 at medium effort in UTC; SUMMARY_MODEL, SUMMARY_EFFORT, TEAM_TIMEZONE and the team vocabulary come from the env", () => {
+    // No vocabulary file: only VOCAB, with made-up terms.
+    const none = { ASR_VOCAB_FILE: "/nonexistent/vocabulary.txt" };
+    expect(summaryConfigFromEnv(none)).toEqual({ model: "anthropic/claude-sonnet-5-5", effort: "medium", vocabulary: "", timeZone: "UTC" });
+    const set = summaryConfigFromEnv({ ...none, SUMMARY_MODEL: "anthropic/claude-haiku-5-5", SUMMARY_EFFORT: "low", TEAM_TIMEZONE: "Asia/Kolkata", VOCAB: "Quillfeather = quill feather" });
+    expect(set).toMatchObject({ model: "anthropic/claude-haiku-5-5", effort: "low", timeZone: "Asia/Kolkata" });
+    expect(set.vocabulary).toContain("Quillfeather");
+    expect(summaryConfigFromEnv({ ...none, SUMMARY_EFFORT: "high", TEAM_TIMEZONE: "Mars/Olympus" })).toMatchObject({ effort: "high", timeZone: "UTC" });
   });
 });
 

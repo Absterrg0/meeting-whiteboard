@@ -5,11 +5,12 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyUsage } from "../src/agent/llm.js";
-import { groundSummary, summaryContext, summaryMarkdown, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
+import { groundSummary, summaryContext, summaryMarkdown, summaryRequest, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
 import { emptyState, type DocState } from "../src/core/types.js";
-import { compareArms, findState, gradeNotesCheck, gradeStored, loadCases, loadStored, planCalls, planStored, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
+import { compareArms, findState, gradeNotesCheck, gradeStored, loadCases, loadStored, notesEvalConfig, planCalls, planStored, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
+import { agentSetup } from "../src/voice/setup.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -238,5 +239,25 @@ describe("notes eval: grading stored notes (--from)", () => {
     expect(grades[0]!.reuse).toBeNull();
     expect(grades[0]!.why[0]).toMatch(/^never judged: judge call failed/);
     expect(missing).toEqual([{ name: "adv-interleaved", arm: "state" }]);
+  });
+});
+
+describe("notes eval: the prompt it measures is the one the service sends", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("builds the notes config through the service's function, team vocabulary included", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    // Made-up terms, from a file and from VOCAB, as the service reads them.
+    const dir = mkdtempSync(join(tmpdir(), "notes-vocab-"));
+    writeFileSync(join(dir, "vocabulary.txt"), "# team terms\nBrindlewick = brindle wick | brindel wick\nOrrery Sync\n");
+    const env = { ANTHROPIC_API_KEY: "test-key", ASR_VOCAB_FILE: join(dir, "vocabulary.txt"), VOCAB: "Quillfeather = quill feather" };
+    const service = agentSetup(env).summarizer!.config;
+    const [c] = loadCases(ROOT, ["notes-standup"]);
+    const input = { title: c!.title, transcript: c!.transcript, state: null };
+    const sent = summaryRequest(service, input);
+    expect(summaryRequest(notesEvalConfig(env), input)).toEqual(sent);
+    for (const term of ["## Team vocabulary", "Brindlewick", '"brindel wick"', "Orrery Sync", "Quillfeather"]) expect(sent.system).toContain(term);
+    // --model and --effort change only those.
+    expect(notesEvalConfig(env, "anthropic/claude-haiku-5-5", "high")).toEqual({ ...service, model: "anthropic/claude-haiku-5-5", effort: "high" });
   });
 });

@@ -428,6 +428,15 @@ export function planCalls(cases: NotesCase[], arms: Arm[], config: SummaryConfig
   return { calls, skipped };
 }
 
+/** The service's notes config (summaryConfigFromEnv: model, time zone, team vocabulary), with --model and --effort on top. */
+export function notesEvalConfig(env: NodeJS.ProcessEnv, model?: string, effort?: string): SummaryConfig {
+  return {
+    ...summaryConfigFromEnv(env),
+    ...(model ? { model } : {}),
+    ...(effort === "low" || effort === "medium" || effort === "high" ? { effort } : {}),
+  };
+}
+
 // ---------- grading stored notes ----------
 
 /** What a stored summary says the model wrote, as far as the stored notes keep it (a cleared owner or due date stays cleared). */
@@ -565,12 +574,7 @@ async function main() {
   const arms = (arg("arms") ?? "transcript").split(",").map((a) => a.trim());
   for (const a of arms) if (!(ARMS as readonly string[]).includes(a)) throw new Error(`unknown arm '${a}' (use ${ARMS.join(" or ")})`);
   const stateDir = arg("state-dir") ?? "out";
-  const effort = arg("effort");
-  const config: SummaryConfig = {
-    ...summaryConfigFromEnv(),
-    ...(arg("model") ? { model: arg("model")! } : {}),
-    ...(effort === "low" || effort === "medium" || effort === "high" ? { effort } : {}),
-  };
+  const config = notesEvalConfig(process.env, arg("model"), arg("effort"));
   const judgeModel = process.env.JUDGE_MODEL ?? "anthropic/claude-sonnet-5-5";
   const from = arg("from");
   if (from) return mainFromStored(from.split(",").map((f) => f.trim()).filter(Boolean), names, arg("arms") ? (arms as Arm[]) : [...ARMS], judgeModel);

@@ -64,7 +64,7 @@ export function agentSetup(env: NodeJS.ProcessEnv = process.env, log: (message: 
   const vocabulary = vocabularyPrompt(entries);
   // .env.example's placeholder ("sk-ant-...") is not a key.
   for (const k of ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]) if (env[k]?.endsWith("...")) delete env[k];
-  const sc = summaryConfigFromEnv(vocabulary);
+  const sc = summaryConfigFromEnv(env);
   const summarizer = env.SUMMARY_MODEL === "off" || !hasKey(parseModel(sc.model)) ? null : new Summarizer(sc);
   const fallbackModel = summarizer ? summaryFallbackModel(sc.model, env.SUMMARY_FALLBACK_MODEL) : null;
   const summaryFallback = fallbackModel && hasKey(parseModel(fallbackModel)) ? fallbackModel : null;

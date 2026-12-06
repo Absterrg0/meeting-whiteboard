@@ -85,7 +85,7 @@ async function main() {
   const meetingsDir = join(root, "meetings");
   const vocabulary = vocabularyPrompt(loadVocabulary(process.env, resolve("config/vocabulary.txt")));
   const cfg = configFromEnv({ vocabulary });
-  const sc = summaryConfigFromEnv(vocabulary);
+  const sc = summaryConfigFromEnv(process.env);
   console.log(`replay of ${src}: ${segs.length} utterances, speed ${speed}x; scribe ${cfg.model}, editor ${cfg.editorModel}, review ${cfg.reviewModel}, summary ${sc.model}`);
 
   const token = "replay-token";
