@@ -5,12 +5,16 @@
 import type { Utterance } from "./types.js";
 import { parseTs } from "./types.js";
 
+/**
+ * Letters, marks and digits of any script are kept: a Hindi quote is compared word by word like
+ * an English one (Devanagari vowel signs are marks, so dropping them would break every word).
+ */
 export function normalize(s: string): string {
   return s
     .toLowerCase()
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
-    .replace(/[^a-z0-9'%$.\s]/g, " ")
+    .replace(/[^\p{L}\p{M}\p{N}'%$.\s]/gu, " ")
     .replace(/\.(?!\d)/g, " ")
     .replace(/\s+/g, " ")
     .trim();

@@ -193,8 +193,21 @@ export async function summarizeStored(src: PublishSource, summarize: Summarize):
   } catch {
     state = null;
   }
-  const title = state?.meeting.title?.trim() || src.manifest.title;
-  const result = await summarize({ title, transcript: lines.map((l, idx) => toUtterance(l, idx)), state });
+  const m = src.manifest;
+  const title = state?.meeting.title?.trim() || m.title;
+  const attendees: string[] = [];
+  for (const l of lines) if (!attendees.includes(l.speaker)) attendees.push(l.speaker);
+  const fromFinalPass = m.final?.source !== "live";
+  const result = await summarize({
+    title,
+    transcript: lines.map((l, idx) => toUtterance(l, idx)),
+    state,
+    startedAt: m.startedAt,
+    ...(m.endedAt ? { durationSec: Math.max(0, Math.round((Date.parse(m.endedAt) - Date.parse(m.startedAt)) / 1000)) } : {}),
+    attendees,
+    // The final pass transcribes every stored utterance again, so a line that failed live is only missing when that pass failed too.
+    coverage: { lines: lines.length, failedUtterances: fromFinalPass ? 0 : (m.liveFailures ?? 0), transcript: fromFinalPass ? "final" : "live" },
+  });
   return {
     result,
     files: [
@@ -555,6 +568,7 @@ export class Meeting {
         if (attempt === 1) {
           // The audio is stored, so the final pass still gets it.
           this.liveFailures++;
+          this.manifest.liveFailures = (this.manifest.liveFailures ?? 0) + 1;
           this.log("warn", `live transcription failed (kept for the final pass): ${(e as Error).message}`);
         } else await new Promise((r) => setTimeout(r, 1000));
       }

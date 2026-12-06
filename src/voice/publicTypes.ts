@@ -28,14 +28,42 @@ export interface PublicMeta {
   publishedAt: string;
 }
 
-/** meetings/<slug>/summary.json: the end-of-meeting summary (src/agent/summary.ts). */
+/** A transcript line that supports a decision or an action item. */
+export interface PublicEvidence {
+  ts: string;
+  speaker: string;
+  quote: string;
+}
+
+/**
+ * meetings/<slug>/summary.json: the notes written after the call (src/agent/summary.ts
+ * MeetingSummary). The first six fields are version 1 and never change name or type; the rest
+ * came with version 2 and is absent in pages published before it.
+ */
 export interface PublicSummary {
   tldr: string;
   topics: { heading: string; points: string[] }[];
   decisions: string[];
-  actionItems: { task: string; owner: string | null; due: string | null }[];
+  actionItems: {
+    task: string;
+    owner: string | null;
+    due: string | null;
+    dueDate?: string | null;
+    committed?: boolean;
+    evidence?: PublicEvidence | null;
+    /** The owner's Discord user id, when the owner spoke in the call. */
+    ownerId?: string | null;
+  }[];
   openQuestions: string[];
   nextSteps: string[];
+  version?: 2;
+  kind?: "design" | "standup" | "customer" | "planning" | "general";
+  /** The decisions again, in the same order, with what version 1 had no room for. */
+  decisionDetails?: { text: string; reason: string | null; status: "firm" | "tentative"; rejected: string[]; evidence: PublicEvidence | null }[];
+  date?: string | null;
+  attendees?: string[];
+  durationSec?: number | null;
+  coverage?: { lines: number; failedUtterances: number; transcript: "final" | "live" };
 }
 
 /** One line of meetings/<slug>/transcript.json: no user IDs, no audio references. */

@@ -16,7 +16,7 @@ import { DEFAULT_MEETING_CONFIG } from "../src/voice/meeting.js";
 import type { PublicLive, PublicMeta } from "../src/voice/publicTypes.js";
 import { publicFiles } from "../src/voice/publish.js";
 import { LocalDirSink } from "../src/voice/sink.js";
-import { FakeAsr, frame, recordingAgent } from "./voice-helpers.js";
+import { FakeAsr, fakeNotes, frame, recordingAgent } from "./voice-helpers.js";
 
 const GUILD = "111111111111111111";
 const CHANNEL = "222222222222222222";
@@ -58,8 +58,8 @@ function setup(opts: { summarize?: boolean; summaryFails?: boolean } = {}) {
       ? async (input: SummaryInput): Promise<SummaryResult> => {
           summaries.push(input);
           if (opts.summaryFails) throw new Error("model overloaded");
-          const summary = { tldr: "Parv described the agent box.", topics: [{ heading: "Agent box", points: ["It runs OpenClaw."] }], decisions: [], actionItems: [], openQuestions: [], nextSteps: [] };
-          return { summary, markdown: "# Call\n\n## TL;DR\n\nParv described the agent box.\n", usage: { ...emptyUsage(), calls: 1, costUsd: 0.004, inputTokens: 2000, outputTokens: 300 }, model: "anthropic/claude-sonnet-5-5" };
+          const r = fakeNotes(input, { draft: { tldr: "Parv described the agent box.", topics: [{ heading: "Agent box", points: ["It runs OpenClaw."] }], decisions: [], actionItems: [] } });
+          return { ...r, usage: { ...emptyUsage(), calls: 1, costUsd: 0.004, inputTokens: 2000, outputTokens: 300 } };
         }
       : null,
   });

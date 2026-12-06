@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { emptyUsage, type AgentRuntime, type StepInput, type StepResult } from "../src/agent/index.js";
+import { groundSummary, summaryContext, summaryMarkdown, type SummaryDraft, type SummaryInput, type SummaryResult } from "../src/agent/summary.js";
 import type { AsrApi, FinalJobView, FinalLine, FinalTrack, UtteranceResult } from "../src/voice/asrClient.js";
 
 /** Mean absolute sample value of 16-bit PCM. */
@@ -97,4 +98,32 @@ export function recordingAgent(): AgentRuntime & { calls: number } {
     },
   };
   return agent;
+}
+
+/**
+ * Stands in for the notes model: a fixed draft whose decision cites the first transcript line and
+ * whose action item is owned by `owner` and cites that speaker's last line (or the last line). The
+ * draft goes through the real checks (groundSummary), so the result has the shape the service stores.
+ */
+export function fakeNotes(input: SummaryInput, opts: { model?: string; owner?: string | null; draft?: Partial<SummaryDraft> } = {}): SummaryResult {
+  const first = input.transcript[0];
+  const owner = opts.owner === undefined ? (input.transcript.at(-1)?.speaker ?? null) : opts.owner;
+  const theirs = input.transcript.filter((u) => u.speaker === owner).at(-1) ?? input.transcript.at(-1);
+  const cite = (u: SummaryInput["transcript"][number] | undefined) => ({ ts: u?.ts ?? "00:00:00", quote: u?.text ?? "nothing was said" });
+  const draft: SummaryDraft = {
+    kind: "planning",
+    topics: [{ heading: "Release", points: ["4.2 ships on Monday."] }],
+    decisions: [{ text: "Ship 4.2 on Monday.", reason: "The login test is flaky.", status: "firm", rejected: ["Friday: a break would be fixed on the weekend"], evidence: cite(first) }],
+    actionItems: [{ task: "Update the release calendar", owner, due: null, dueSaid: null, evidence: cite(theirs) }],
+    openQuestions: [],
+    tldr: "The release moves to Monday.",
+    ...opts.draft,
+  };
+  const summary = groundSummary(draft, input.transcript, summaryContext(input));
+  return {
+    summary,
+    markdown: summaryMarkdown(input.title, summary),
+    usage: { ...emptyUsage(), calls: 1, costUsd: 0.02, inputTokens: 3000, outputTokens: 900 },
+    model: opts.model ?? "anthropic/claude-sonnet-5-5",
+  };
 }

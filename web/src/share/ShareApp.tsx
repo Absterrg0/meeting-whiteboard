@@ -13,7 +13,8 @@ import { Marked } from "marked";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ChangeEvent, DocState, Utterance } from "../../../src/core/types";
 import { formatTs } from "../../../src/core/types";
-import type { PublicLine, PublicMeta, PublicSummary, ShareData } from "../../../src/voice/publicTypes";
+import { coverageNote, kindLabel, UNCONFIRMED, UNVERIFIED } from "../../../src/core/notesLabels";
+import type { PublicEvidence, PublicLine, PublicMeta, PublicSummary, ShareData } from "../../../src/voice/publicTypes";
 import { Avatar, Doc, type DocSnapshot } from "../Doc";
 import { shortTs } from "../format";
 import { useLiveMeeting, type LiveState } from "./live";
@@ -201,17 +202,98 @@ function List({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+/** The transcript line behind a decision or an action item. `undefined`: a page from before notes carried evidence. */
+function Evidence({ evidence }: { evidence: PublicEvidence | null | undefined }) {
+  if (evidence === undefined) return null;
+  if (evidence === null)
+    return (
+      <span className="sum-ev sum-ev-none" title="The notes cite a line for this that is not in the transcript. Check it before relying on it.">
+        {UNVERIFIED}
+      </span>
+    );
+  return (
+    <span className="sum-ev">
+      <span className="sum-ev-ts">{shortTs(evidence.ts)}</span>
+      <span className="sum-ev-who">{evidence.speaker}</span>
+      <q>{evidence.quote}</q>
+    </span>
+  );
+}
+
+/**
+ * The notes written after the call. What a reader acts on comes first: action items, decisions,
+ * open questions, then the key points. Pages published before version 2 have no evidence,
+ * reasons or dates; they render with what they have.
+ */
 export function SummaryView({ summary, markdown }: { summary: PublicSummary | null; markdown: string | null }) {
   if (!summary) {
     if (markdown) return <section className="share-md sum-md" dangerouslySetInnerHTML={{ __html: renderMarkdown(markdown) }} />;
     return null;
   }
+  const decisions: { text: string; reason?: string | null; status?: "firm" | "tentative"; rejected?: string[]; evidence?: PublicEvidence | null }[] = summary.decisionDetails ?? summary.decisions.map((text) => ({ text }));
+  const gaps = coverageNote(summary.coverage);
   return (
     <div className="sum">
       <section className="sum-tldr">
-        <h2 className="sum-h">TL;DR</h2>
+        <h2 className="sum-h">
+          TL;DR
+          {summary.kind && <span className="sum-kind">{kindLabel(summary.kind)}</span>}
+        </h2>
         <p>{summary.tldr}</p>
       </section>
+      {summary.actionItems.length > 0 && (
+        <section className="sum-section">
+          <h2 className="sum-h">Action items</h2>
+          <ul className="sum-actions">
+            {summary.actionItems.map((a, i) => (
+              <li key={i}>
+                <span className="sum-box" aria-hidden />
+                <span className="sum-item">
+                  <span>
+                    {a.owner && <b className="sum-owner">{a.owner}</b>}
+                    {a.owner && a.committed === false && <span className="sum-flag">{UNCONFIRMED}</span>}
+                    {a.task}
+                    {a.due && (
+                      <span className="sum-due">
+                        due {a.due}
+                        {a.dueDate ? ` (${a.dueDate})` : ""}
+                      </span>
+                    )}
+                  </span>
+                  <Evidence evidence={a.evidence} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {decisions.length > 0 && (
+        <section className="sum-section">
+          <h2 className="sum-h">Decisions</h2>
+          <ul className="sum-list sum-decisions">
+            {decisions.map((d, i) => (
+              <li key={i}>
+                <span>
+                  {d.text}
+                  {d.status === "tentative" && <span className="sum-flag">tentative</span>}
+                </span>
+                {d.reason && (
+                  <span className="sum-why">
+                    <b>Why</b> {d.reason}
+                  </span>
+                )}
+                {(d.rejected ?? []).length > 0 && (
+                  <span className="sum-why">
+                    <b>Not chosen</b> {(d.rejected ?? []).join("; ")}
+                  </span>
+                )}
+                <Evidence evidence={d.evidence} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <List title="Open questions" items={summary.openQuestions} />
       {summary.topics.length > 0 && (
         <section className="sum-section">
           <h2 className="sum-h">Key points</h2>
@@ -227,26 +309,8 @@ export function SummaryView({ summary, markdown }: { summary: PublicSummary | nu
           ))}
         </section>
       )}
-      <List title="Decisions" items={summary.decisions} />
-      {summary.actionItems.length > 0 && (
-        <section className="sum-section">
-          <h2 className="sum-h">Action items</h2>
-          <ul className="sum-actions">
-            {summary.actionItems.map((a, i) => (
-              <li key={i}>
-                <span className="sum-box" aria-hidden />
-                <span>
-                  {a.owner && <b className="sum-owner">{a.owner}</b>}
-                  {a.task}
-                  {a.due && <span className="sum-due">due {a.due}</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      <List title="Open questions" items={summary.openQuestions} />
       <List title="Next steps" items={summary.nextSteps} />
+      {gaps && <p className="sum-gaps">{gaps}</p>}
     </div>
   );
 }

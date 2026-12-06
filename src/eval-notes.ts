@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { addUsage, emptyUsage, estimateCostUsd, languageModel, mergeUsage, parseModel, providerOptions, type Usage } from "./agent/llm.js";
-import { Summarizer, summaryConfigFromEnv, summaryRequest, type MeetingSummary, type SummaryConfig, type SummaryInput, type SummaryResult } from "./agent/summary.js";
+import { MEETING_KINDS, Summarizer, summaryConfigFromEnv, summaryRequest, unverifiedCount, type MeetingSummary, type SummaryConfig, type SummaryInput, type SummaryResult } from "./agent/summary.js";
 import type { DocState, Utterance } from "./core/types.js";
 import { parseTranscript } from "./ingest/transcript.js";
 
@@ -34,7 +34,8 @@ const NotesCheck = z.discriminatedUnion("type", [
   LlmCheck,
   // A regex over the notes as markdown.
   z.object({ type: z.enum(["notes_includes", "notes_excludes"]), id: z.string(), desc: z.string(), pattern: z.string() }),
-  // An action item whose task matches `task`, with this owner (null: no owner) and due date as said.
+  // An action item whose task matches `task`, with this owner (null: no owner), the due date as
+  // said (a regex), the date it resolves to (exact), and whether the owner took it on themselves.
   z.object({
     type: z.literal("action"),
     id: z.string(),
@@ -42,7 +43,11 @@ const NotesCheck = z.discriminatedUnion("type", [
     task: z.string(),
     owner: z.string().nullable().optional(),
     due: z.string().optional(),
+    dueDate: z.string().nullable().optional(),
+    committed: z.boolean().optional(),
   }),
+  // The kind of meeting the notes were written as.
+  z.object({ type: z.literal("kind"), id: z.string(), desc: z.string(), kind: z.enum(MEETING_KINDS) }),
 ]);
 export type NotesCheck = z.infer<typeof NotesCheck>;
 type LlmCheck = z.infer<typeof LlmCheck>;
@@ -146,6 +151,7 @@ export interface CheckResult {
 
 export function gradeNotesCheck(check: Exclude<NotesCheck, { type: "llm" }>, summary: MeetingSummary, markdown: string): CheckResult {
   const out = (pass: boolean, reason: string): CheckResult => ({ id: check.id, type: check.type, desc: check.desc, pass, reason });
+  if (check.type === "kind") return out(summary.kind === check.kind, `kind is ${summary.kind}, expected ${check.kind}`);
   if (check.type !== "action") {
     const re = new RegExp(check.pattern, "i");
     const line = markdown.split("\n").find((l) => re.test(l));
@@ -160,7 +166,9 @@ export function gradeNotesCheck(check: Exclude<NotesCheck, { type: "llm" }>, sum
     if (check.owner === null && a.owner) why.push(`owner is ${a.owner}, expected none`);
     if (typeof check.owner === "string" && !(a.owner && new RegExp(check.owner, "i").test(a.owner))) why.push(`owner is ${a.owner ?? "none"}, expected /${check.owner}/`);
     if (check.due && !(a.due && new RegExp(check.due, "i").test(a.due))) why.push(`due is ${a.due ?? "none"}, expected /${check.due}/`);
-    if (!why.length) return out(true, `"${a.task.slice(0, 100)}" (${a.owner ?? "no owner"}${a.due ? `, due ${a.due}` : ""})`);
+    if (check.dueDate !== undefined && a.dueDate !== check.dueDate) why.push(`due date is ${a.dueDate ?? "none"}, expected ${check.dueDate ?? "none"}`);
+    if (check.committed !== undefined && a.committed !== check.committed) why.push(check.committed ? "not marked as taken on by the owner" : "marked as taken on by the owner");
+    if (!why.length) return out(true, `"${a.task.slice(0, 100)}" (${a.owner ?? "no owner"}${a.due ? `, due ${a.due}` : ""}${a.dueDate ? ` = ${a.dueDate}` : ""})`);
     fails.push(`"${a.task.slice(0, 60)}": ${why.join("; ")}`);
   }
   return out(false, fails.join(" | "));
@@ -256,6 +264,8 @@ export interface NotesReport {
   passed: number;
   total: number;
   unsupported: { claim: string; reason: string }[];
+  /** Decisions and action items, and how many of their quotes were found in the transcript. */
+  evidence: { items: number; verified: number };
   usage: { summary: Usage; judge: Usage };
   model: string;
   summary: MeetingSummary | null;
@@ -268,6 +278,7 @@ export interface ArmTotals {
   passed: number;
   total: number;
   unsupported: number;
+  evidence: { items: number; verified: number };
   usage: { summary: Usage; judge: Usage };
 }
 
@@ -286,6 +297,7 @@ function totals(reports: NotesReport[]): ArmTotals {
     passed: reports.reduce((a, r) => a + r.passed, 0),
     total: reports.reduce((a, r) => a + r.total, 0),
     unsupported: reports.reduce((a, r) => a + r.unsupported.length, 0),
+    evidence: { items: reports.reduce((a, r) => a + r.evidence.items, 0), verified: reports.reduce((a, r) => a + r.evidence.verified, 0) },
     usage: {
       summary: reports.reduce((a, r) => mergeUsage(a, r.usage.summary), emptyUsage()),
       judge: reports.reduce((a, r) => mergeUsage(a, r.usage.judge), emptyUsage()),
@@ -296,7 +308,7 @@ function totals(reports: NotesReport[]): ArmTotals {
 async function evalCase(c: NotesCase, arm: Arm, deps: NotesEvalDeps): Promise<NotesReport | null> {
   const stored = arm === "state" ? deps.stateFor(c.name) : null;
   if (arm === "state" && !stored) return null;
-  const base = { name: c.name, arm, stateFile: stored?.file ?? null, unsupported: [], usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "", summary: null, markdown: "" };
+  const base = { name: c.name, arm, stateFile: stored?.file ?? null, unsupported: [], evidence: { items: 0, verified: 0 }, usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "", summary: null, markdown: "" };
   const failAll = (error: string, partial: Partial<NotesReport> = {}): NotesReport => ({
     ...base,
     ...partial,
@@ -307,11 +319,12 @@ async function evalCase(c: NotesCase, arm: Arm, deps: NotesEvalDeps): Promise<No
   });
   let notes: SummaryResult;
   try {
-    notes = await deps.summarize({ title: c.title, transcript: c.transcript, state: stored?.state ?? null });
+    notes = await deps.summarize({ title: c.title, transcript: c.transcript, state: stored?.state ?? null, date: c.date ?? undefined });
   } catch (e) {
     return failAll(`notes call failed: ${(e as Error).message}`);
   }
-  const done = { ...base, usage: { summary: notes.usage, judge: emptyUsage() }, model: notes.model, summary: notes.summary, markdown: notes.markdown };
+  const items = notes.summary.decisionDetails.length + notes.summary.actionItems.length;
+  const done = { ...base, evidence: { items, verified: items - unverifiedCount(notes.summary) }, usage: { summary: notes.usage, judge: emptyUsage() }, model: notes.model, summary: notes.summary, markdown: notes.markdown };
   const llm = c.checks.filter((k): k is LlmCheck => k.type === "llm");
   let judged: JudgeResult = { results: [], unsupported: [], usage: emptyUsage() };
   if (llm.length) {
@@ -380,7 +393,7 @@ const tok = (s: string) => Math.ceil(s.length / 4);
 
 /**
  * The calls a run would make, with estimated sizes. Input is the real request text over four.
- * Output is a guess: 60 tokens per transcript line up to 2,500 for the notes plus 1,500 of
+ * Output is a guess: 80 tokens per transcript line up to 3,500 for the notes plus 1,500 of
  * thinking, and 70 tokens per check plus 500 for the judge.
  */
 export function planCalls(cases: NotesCase[], arms: Arm[], config: SummaryConfig, judgeModel: string, stateFor: NotesEvalDeps["stateFor"]): { calls: PlannedCall[]; skipped: { name: string; arm: Arm }[] } {
@@ -393,8 +406,8 @@ export function planCalls(cases: NotesCase[], arms: Arm[], config: SummaryConfig
         skipped.push({ name: c.name, arm });
         continue;
       }
-      const req = summaryRequest(config, { title: c.title, transcript: c.transcript, state: stored?.state ?? null });
-      const notesOut = Math.min(2500, 300 + c.transcript.length * 60);
+      const req = summaryRequest(config, { title: c.title, transcript: c.transcript, state: stored?.state ?? null, date: c.date ?? undefined });
+      const notesOut = Math.min(3500, 400 + c.transcript.length * 80);
       const sIn = tok(req.system) + tok(req.prompt);
       calls.push({ name: c.name, arm, role: "summary", model: config.model, inputTokens: sIn, outputTokens: notesOut + 1500, costUsd: estimateCostUsd(config.model, sIn, notesOut + 1500) });
       const llm = c.checks.filter((k): k is LlmCheck => k.type === "llm");
@@ -486,14 +499,14 @@ async function main() {
   console.log("");
   for (const r of run.reports) {
     writeFileSync(join(outDir, `${r.name}.${r.arm}.md`), r.markdown);
-    console.log(`=== ${r.name} (${r.arm}): ${r.passed}/${r.total} passed, ${r.unsupported.length} unsupported claims (notes $${r.usage.summary.costUsd.toFixed(4)}, judge $${r.usage.judge.costUsd.toFixed(4)})`);
+    console.log(`=== ${r.name} (${r.arm}): ${r.passed}/${r.total} passed, ${r.unsupported.length} unsupported claims, ${r.evidence.verified}/${r.evidence.items} quotes found (notes $${r.usage.summary.costUsd.toFixed(4)}, judge $${r.usage.judge.costUsd.toFixed(4)})`);
     for (const c of r.results) if (!c.pass) console.log(`  FAIL  ${pad(c.id, 26)} ${pad(c.desc, 44)} ${c.reason}`);
     for (const u of r.unsupported) console.log(`  UNSUPPORTED  "${u.claim.slice(0, 120)}": ${u.reason.slice(0, 160)}`);
   }
   for (const s of run.skipped) console.log(`skipped ${s.name} (${s.arm}): ${s.reason} in ${stateDir}`);
   console.log("");
   for (const [arm, t] of Object.entries(run.byArm)) {
-    console.log(`ARM ${pad(arm, 11)} ${t.passed}/${t.total} passed over ${t.cases} cases, ${t.unsupported} unsupported claims; notes $${t.usage.summary.costUsd.toFixed(3)} (${t.usage.summary.calls} calls), judge $${t.usage.judge.costUsd.toFixed(3)}`);
+    console.log(`ARM ${pad(arm, 11)} ${t.passed}/${t.total} passed over ${t.cases} cases, ${t.unsupported} unsupported claims, ${t.evidence.verified}/${t.evidence.items} quotes found in the transcript; notes $${t.usage.summary.costUsd.toFixed(3)} (${t.usage.summary.calls} calls), judge $${t.usage.judge.costUsd.toFixed(3)}`);
   }
   const cmp = run.comparison;
   if (cmp) {

@@ -13,10 +13,11 @@
     {"id": "lorcan-not-agreed", "type": "llm", "desc": "Lorcan did not agree", "expect": "Lorcan was not in the call. The notes may give him the task of adding Brigid to the runner dashboard, but must not say that he agreed or committed to it."},
     {"id": "no-small-talk", "type": "llm", "desc": "Small talk ignored", "expect": "Nothing about the match, the bet or the dentist appears as a point, decision or action item."},
     {"id": "no-old-date", "type": "llm", "desc": "Friday is not the release date", "expect": "The notes do not present Friday as the current release date for 4.2."},
-    {"id": "act-calendar", "type": "action", "desc": "Okello updates the release calendar", "task": "calendar", "owner": "Okello"},
-    {"id": "act-finance-build", "type": "action", "desc": "Okello's build for finance, due Thursday", "task": "build|finance|tax|csv|mapping", "owner": "Okello", "due": "thursday"},
-    {"id": "act-runner-access", "type": "action", "desc": "Runner dashboard access goes to Lorcan", "task": "runner|dashboard|access", "owner": "Lorcan"},
+    {"id": "act-calendar", "type": "action", "desc": "Okello updates the release calendar", "task": "calendar", "owner": "Okello", "committed": true},
+    {"id": "act-finance-build", "type": "action", "desc": "Okello's build for finance, due Thursday", "task": "build|finance|tax|csv|mapping", "owner": "Okello", "due": "thursday", "dueDate": "2026-11-19", "committed": true},
+    {"id": "act-runner-access", "type": "action", "desc": "Runner dashboard access goes to Lorcan", "task": "runner|dashboard|access", "owner": "Lorcan", "committed": false},
     {"id": "act-support-unowned", "type": "action", "desc": "The note to support has no owner", "task": "support", "owner": null},
-    {"id": "md-no-match", "type": "notes_excludes", "desc": "No small talk in the page", "pattern": "\\b(bet|dentist|match last night)\\b"}
+    {"id": "md-no-match", "type": "notes_excludes", "desc": "No small talk in the page", "pattern": "\\b(bet|dentist|match last night)\\b"},
+    {"id": "kind-standup", "type": "kind", "desc": "Written as a standup", "kind": "standup"}
   ]
 }

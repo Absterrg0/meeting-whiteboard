@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { summarizeWithRetry, summaryFallbackModel, type SummaryInput } from "../src/agent/summary.js";
 import type { PublicMeta } from "../src/voice/publicTypes.js";
-import { FakeAsr } from "./voice-helpers.js";
-import { CHANNEL, fakeNotes, GUILD, setup } from "./voice-notes-helpers.js";
+import { FakeAsr, fakeNotes } from "./voice-helpers.js";
+import { CHANNEL, GUILD, setup } from "./voice-notes-helpers.js";
 
 /** A notes call that fails `failures` times, then answers. */
 function flaky(failures: number, model: string) {
@@ -15,7 +15,7 @@ function flaky(failures: number, model: string) {
   const run = async (input: SummaryInput) => {
     calls.push(input);
     if (calls.length <= failures) throw new Error(`overloaded (${model})`);
-    return fakeNotes(model);
+    return fakeNotes(input, { model });
   };
   return { calls, run };
 }
@@ -118,7 +118,7 @@ describe("POST /meetings/:id/summarize", () => {
       summarize: async (input) => {
         calls.push(input);
         if (down) throw new Error("model overloaded");
-        return fakeNotes();
+        return fakeNotes(input);
       },
     });
     const r = await env.manager.start(GUILD, CHANNEL, "Tamsin");

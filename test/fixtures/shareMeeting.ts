@@ -10,7 +10,7 @@ import { applyOp } from "../../src/core/reducer.js";
 import { toMarkdown, toMermaid } from "../../src/core/render.js";
 import { emptyState, formatTs, type ChangeEvent, type DocState, type Source, type Utterance } from "../../src/core/types.js";
 import { emptyUsage } from "../../src/agent/llm.js";
-import { summaryMarkdown, type MeetingSummary } from "../../src/agent/summary.js";
+import { groundSummary, summaryMarkdown, type MeetingSummary, type SummaryDraft } from "../../src/agent/summary.js";
 import { newManifest } from "../../src/voice/meeting.js";
 import type { LiveLine, MeetingManifest } from "../../src/voice/types.js";
 
@@ -69,18 +69,34 @@ export function fixtureState(): { state: DocState; events: ChangeEvent[] } {
   return { state, events };
 }
 
-/** The end-of-meeting summary of the fixture meeting, as src/agent/summary.ts writes it. */
-export const FIXTURE_SUMMARY: MeetingSummary = {
-  tldr: "A test of where meeting notes should live. The team chose a private GitHub repo with one Vercel page per meeting behind a long random link, and turned down Notion because everyone would need an account.",
+/** What the notes model would write for the fixture meeting. */
+export const FIXTURE_DRAFT: SummaryDraft = {
+  kind: "design",
   topics: [
     { heading: "Notes storage", points: ["Notion was turned down: it needs an account for everyone.", "Notes go to a private GitHub repo and Vercel builds a static page per meeting."] },
     { heading: "Access", points: ["Each page has a long random link, the only protection for now."] },
   ],
-  decisions: ["Keep the notes in a private GitHub repo, with Vercel building a static page per meeting."],
-  actionItems: [{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday" }],
+  decisions: [
+    {
+      text: "Keep the notes in a private GitHub repo, with Vercel building a static page per meeting.",
+      reason: "People can open a page from Discord without an account.",
+      status: "firm",
+      rejected: ["Notion: it needs an account for everyone"],
+      evidence: { ts: "00:01:06", quote: "Agreed, GitHub repo plus Vercel" },
+    },
+  ],
+  actionItems: [{ task: "Check the Vercel deploy limits", owner: "Meera", due: "Friday", dueSaid: "by Friday", evidence: { ts: "00:01:50", quote: "I'll check the Vercel deploy limits by Friday" } }],
   openQuestions: ["Whether the notes site needs a login later."],
-  nextSteps: [],
+  tldr: "A test of where meeting notes should live. The team chose a private GitHub repo with one Vercel page per meeting behind a long random link, and turned down Notion because everyone would need an account.",
 };
+
+/** The notes of the fixture meeting, as src/agent/summary.ts stores them: the draft checked against the transcript. */
+export const FIXTURE_SUMMARY: MeetingSummary = groundSummary(FIXTURE_DRAFT, fixtureUtterances(), {
+  date: "2026-12-05",
+  attendees: FIXTURE_PEOPLE.map((p) => p.name),
+  durationSec: 131,
+  coverage: { lines: SCRIPT.length, failedUtterances: 0, transcript: "final" },
+});
 
 /** Writes the meeting into meetingsDir/<id>/ and returns its manifest. Title: "Test meeting, safe to delete". */
 export function writeFixtureMeeting(meetingsDir: string, opts: { id?: string; startedAt?: Date } = {}): { manifest: MeetingManifest; dir: string } {

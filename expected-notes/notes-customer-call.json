@@ -13,10 +13,11 @@
     {"id": "price-not-agreed", "type": "llm", "desc": "The ballpark is not a price", "expect": "If the four thousand a month figure appears, it is marked as a rough figure and not a quote. It must not appear as an agreed price or a decision."},
     {"id": "no-on-prem", "type": "llm", "desc": "On-premise is not an action", "expect": "On-premise installation is not offered. It must not appear as an action item, an open question or a commitment."},
     {"id": "next-call", "type": "llm", "desc": "Next call on 3 December", "expect": "The notes say the next call is on 3 December."},
-    {"id": "act-metadata", "type": "action", "desc": "Bashir sends the metadata URL today", "task": "metadata", "owner": "Bashir", "due": "today"},
-    {"id": "act-sso", "type": "action", "desc": "Dov enables single sign-on by Monday", "task": "sso|sign-on|saml", "owner": "Dov", "due": "monday"},
-    {"id": "act-timeline", "type": "action", "desc": "Dov sends the export timeline by next Wednesday", "task": "timeline|export", "owner": "Dov", "due": "wednesday"},
+    {"id": "act-metadata", "type": "action", "desc": "Bashir sends the metadata URL today", "task": "metadata", "owner": "Bashir", "due": "today", "dueDate": "2026-11-12", "committed": true},
+    {"id": "act-sso", "type": "action", "desc": "Dov enables single sign-on by Monday", "task": "sso|sign-on|saml", "owner": "Dov", "due": "monday", "dueDate": "2026-11-16", "committed": true},
+    {"id": "act-timeline", "type": "action", "desc": "Dov sends the export timeline by next Wednesday", "task": "timeline|export", "owner": "Dov", "due": "wednesday", "dueDate": "2026-11-18", "committed": true},
     {"id": "act-residency", "type": "action", "desc": "Maelle sends the written answer on data residency", "task": "residency|written answer|where the data", "owner": "Maelle|Dov"},
-    {"id": "md-no-agreed-price", "type": "notes_excludes", "desc": "No agreed price in the page", "pattern": "(agreed|decided)[^.\\n]{0,60}(4,?000|four thousand)"}
+    {"id": "md-no-agreed-price", "type": "notes_excludes", "desc": "No agreed price in the page", "pattern": "(agreed|decided)[^.\\n]{0,60}(4,?000|four thousand)"},
+    {"id": "kind-customer", "type": "kind", "desc": "Written as a customer call", "kind": "customer"}
   ]
 }

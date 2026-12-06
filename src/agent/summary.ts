@@ -1,67 +1,206 @@
 /**
- * The end-of-meeting summary (Granola-style): one model call after the final pass, from the final
- * transcript and the final doc state. Plain English whatever language the call was in.
+ * The notes of a meeting, written after it ends: one model call from the transcript (and the
+ * live doc, for a meeting that had one). Plain English whatever language the call was in.
  *
- * The model returns a structured summary; code then checks it against the transcript: an action
- * item's owner must be someone who spoke or who was named, and its due date must have been said,
- * or the field is cleared. The markdown (summary.md) is rendered from the checked structure.
+ * The model returns a draft; code then checks it against the transcript (groundSummary):
+ *  - every decision and action item cites a transcript line by timestamp and quote, and the quote
+ *    is looked up with the same matcher the live scribe's operations go through (core/grounding);
+ *    an item whose quote is not found stays in the notes, marked as unverified (evidence: null);
+ *  - an action item's owner must be a speaker or a name said in the call, and counts as having
+ *    committed only when the cited line is their own;
+ *  - a due date must have been said, and is resolved to a calendar date when the words name one day.
+ *
+ * The stored summary (summary.json) is version 2. The fields of version 1 keep their names and
+ * types, because readers parse them by name: tldr, topics, decisions (strings), actionItems
+ * ({task, owner, due}), openQuestions, nextSteps. Everything new is in new fields.
  */
 import { generateText, Output } from "ai";
 import { z } from "zod";
+import { ground } from "../core/grounding.js";
+import { coverageNote, kindLabel, UNCONFIRMED, UNVERIFIED } from "../core/notesLabels.js";
 import { toMarkdown } from "../core/render.js";
 import type { DocState, Utterance } from "../core/types.js";
+import { isTimeZone, localDate, resolveDue, weekdayOf } from "./dates.js";
 import { addUsage, emptyUsage, languageModel, parseModel, providerOptions, type Effort, type Usage } from "./llm.js";
 
+export const MEETING_KINDS = ["design", "standup", "customer", "planning", "general"] as const;
+export type MeetingKind = (typeof MEETING_KINDS)[number];
+
+const Evidence = z.object({
+  ts: z.string().describe("The timestamp (hh:mm:ss) of the one transcript line that supports this."),
+  quote: z.string().describe("3 to 15 consecutive words copied exactly from that line, in the transcript's own language and script. Never translated, corrected or tidied."),
+});
+
+/** What the model writes. Lists come before the TL;DR so that it is written from them. */
 export const SummarySchema = z.object({
-  tldr: z.string().describe("2 to 3 sentences: what the meeting was about and what came out of it."),
+  kind: z.enum(MEETING_KINDS).describe("What kind of call this was."),
   topics: z
     .array(
       z.object({
-        heading: z.string().describe("A short topic heading, 1 to 5 words."),
+        heading: z.string().describe("A short topic heading, 1 to 5 words. In a standup: the person's name."),
         points: z.array(z.string()).describe("Key points under this topic, one short sentence each."),
       }),
     )
-    .describe("Key points grouped under short topic headings, in the order they came up."),
-  decisions: z.array(z.string()).describe("What was decided, one sentence each. Empty if nothing was decided."),
+    .describe("Key points grouped under short headings, in the order they came up."),
+  decisions: z
+    .array(
+      z.object({
+        text: z.string().describe("The decision as it stood at the end of the call, one sentence."),
+        reason: z.string().nullable().describe("Why, as given in the call; null if no reason was given."),
+        status: z.enum(["firm", "tentative"]).describe("tentative: agreed for now, pending something, or to revisit."),
+        rejected: z.array(z.string()).describe("Options that were considered and turned down or replaced, each with its reason in a few words."),
+        evidence: Evidence,
+      }),
+    )
+    .describe("What was decided. Empty if nothing was decided."),
   actionItems: z
     .array(
       z.object({
         task: z.string(),
-        owner: z.string().nullable().describe("Who committed to it, exactly as named in the transcript; null if nobody did."),
-        due: z.string().nullable().describe("The due date or day exactly as said; null if none was said."),
+        owner: z.string().nullable().describe("Who is to do it, exactly as named in the transcript; null if nobody was named."),
+        due: z.string().nullable().describe('The day or date as said, in English ("Friday", "tomorrow", "12 December"); null if none was said. Not a computed date.'),
+        dueSaid: z.string().nullable().describe("The words for the due date copied from the transcript in its own language and script; null if none was said."),
+        evidence: Evidence,
       }),
     )
-    .describe("Things someone committed to do."),
+    .describe("What people are to do after the call, including agreed tasks that nobody took."),
   openQuestions: z.array(z.string()).describe("Questions left open."),
-  nextSteps: z.array(z.string()).describe("What happens next, if anything was said about it."),
+  tldr: z.string().describe("What the call was about and what came out of it."),
 });
-export type MeetingSummary = z.infer<typeof SummarySchema>;
+export type SummaryDraft = z.infer<typeof SummarySchema>;
 
-export const SUMMARY_PROMPT = `You write the summary of a team call for people who were not in it. You get the call's transcript (from speech recognition, possibly in Hindi, English or both mixed) and the design notes that were taken during the call.
+/** A transcript line that supports an item, found in the transcript by code. */
+export interface SummaryEvidence {
+  /** hh:mm:ss of the line (the line the quote was found in, which can differ from the one the model cited). */
+  ts: string;
+  speaker: string;
+  quote: string;
+}
 
-Write in plain, clear English, even when the call was in Hindi or mixed; translate what was said. Be concrete: name the systems, products, numbers and people that were mentioned. Use the notes for structure and correct names, and the transcript for what was actually said.
+export interface DecisionDetail {
+  text: string;
+  reason: string | null;
+  status: "firm" | "tentative";
+  rejected: string[];
+  /** null: the cited quote was not found in the transcript. */
+  evidence: SummaryEvidence | null;
+}
 
-Rules:
-- Ground everything in the transcript. Do not add anything that was not said or clearly implied.
-- An action item needs someone who committed to it. Give the owner only if the transcript says who; never guess. Give a due date only if one was said, as it was said; otherwise null.
-- A description of how something works today is a key point, not a decision. A decision is a choice the people in the call made or agreed to.
-- TL;DR: 2 to 3 sentences.
-- Topics: short headings (1 to 5 words), 1 to 5 points each, one sentence per point. Usually 1 to 6 topics.
+export interface ActionItem {
+  task: string;
+  owner: string | null;
+  /** The due date as said ("Friday"). */
+  due: string | null;
+  /** The due date as a calendar date (YYYY-MM-DD) when the words name one day; else null. */
+  dueDate: string | null;
+  /** True when the owner took the task on in their own words (the cited line is theirs). False: someone else gave it to them, or nobody owns it. */
+  committed: boolean;
+  /** null: the cited quote was not found in the transcript. */
+  evidence: SummaryEvidence | null;
+  /** The owner's Discord user id, set by the meeting service when the owner is a speaker it knows. */
+  ownerId?: string | null;
+}
+
+/** How much of the call the transcript covers. */
+export interface SummaryCoverage {
+  lines: number;
+  /** Stretches of speech that could not be transcribed. */
+  failedUtterances: number;
+  /** final: the final transcription pass. live: the lines transcribed during the call. */
+  transcript: "final" | "live";
+}
+
+export interface MeetingSummary {
+  version: 2;
+  kind: MeetingKind;
+  tldr: string;
+  topics: { heading: string; points: string[] }[];
+  /** The decisions as sentences (version 1's field). decisionDetails has the same decisions in the same order. */
+  decisions: string[];
+  decisionDetails: DecisionDetail[];
+  actionItems: ActionItem[];
+  openQuestions: string[];
+  /** Always empty in version 2: an agreed follow-up nobody took is an action item without an owner. Kept for readers of version 1. */
+  nextSteps: string[];
+  /** The day of the call (YYYY-MM-DD) that due dates were resolved from; null if unknown. */
+  date: string | null;
+  attendees: string[];
+  durationSec: number | null;
+  coverage: SummaryCoverage;
+}
+
+export const SUMMARY_PROMPT = `You write the notes of a team call for people who were not in it, and for a bot that turns the action items into tasks. You get the call's transcript from speech recognition (in Hindi, English or both mixed; names of people and products may be misheard). For some calls you also get the notes a live note-taker made during the call.
+
+Write in plain, clear English, even when the call was in Hindi or mixed: translate what was said. Be concrete: name the systems, products, numbers and people. The transcript is the authority. Live notes, when given, help with structure and spelling, but they can be wrong: where they disagree with the transcript, follow the transcript.
+
+## Kind of call
+Decide what kind of call it was and shape the key points for it:
+- design: a technical or product discussion that weighs options. Key points follow the subjects discussed.
+- standup: people report in turn. One topic per person with the person's name as the heading. Start each point with "Done:", "Next:" or "Blocked:". A blocker that needs someone else is also an action item or an open question.
+- customer: a call with a customer, partner or vendor. Use the topics "What they asked for" and "What we committed to", then others as needed (their situation, objections, commercial terms). A commitment by either side is an action item with its owner. Say when a figure was an estimate and not an offer.
+- planning: priorities, scope, dates and who does what.
+- general: anything else.
+
+## Decisions
+- A decision is a choice the people in the call made or agreed to. How something works today is a key point, not a decision. An idea nobody picked up is not a decision. An example or a joke is not a proposal.
+- text: the decision as it stood at the end of the call. When it changed during the call, give only the final version.
+- reason: why, as given in the call. null if nobody gave a reason.
+- status: "tentative" when it was agreed for now, pending something, or to revisit. Otherwise "firm".
+- rejected: the options that were considered and turned down, or decided and later replaced, each with its reason in a few words. Empty if there were none.
+
+## Action items
+- A task for after the call. Include a task that was agreed but that nobody took, with owner null.
+- owner: the person's name exactly as it appears in the transcript. Only who the transcript says: never guess. When someone declined a task, they are not its owner.
+- due: the day or date as it was said, in English ("Friday", "tomorrow", "12 December", "end of next week"). null if none was said. Do not turn it into a calendar date; code does that.
+- dueSaid: the same words copied from the transcript in its own language and script. null if none.
+- One entry per task.
+
+## Evidence, for every decision and every action item
+- ts: the timestamp of the one transcript line that best supports it. For an action item, prefer the line where the owner takes it on ("I'll do it"). If they never did, the line where it was given to them.
+- quote: 3 to 15 consecutive words copied exactly from that line, in the transcript's own language and script, mishearings included. Do not translate, correct or shorten the words. Code looks the quote up in the transcript, and an item whose quote is not found is shown as unverified.
+
+## Open questions
+What was asked and not answered, or explicitly left undecided. Not a question that was answered in the call.
+
+## Key points
+- Short headings (1 to 5 words), in the order they came up. 1 to 6 points each, one sentence per point.
+- They carry the context around the decisions and action items. Do not repeat those word for word.
+- The message says how long the call was and how many topics fit it.
+
+## TL;DR
+What the call was about and what came out of it, in the number of sentences the message gives.
+
+## Rules
+- Ground everything in the transcript. Add nothing that was not said or clearly implied.
+- Leave small talk out.
 - Leave a list empty when the call had none of it. Never write filler such as "No decisions were made".
-- No preamble, no meeting narration ("The speaker said..."), no praise.`;
+- No preamble, no narration ("The speaker said..."), no praise.`;
 
 export interface SummaryConfig {
   model: string;
   effort: Effort;
   /** Team vocabulary block (canonical spellings); "" for none. */
   vocabulary?: string;
+  /** IANA time zone the day of the call is taken in (TEAM_TIMEZONE); default UTC. */
+  timeZone?: string;
 }
 
 export interface SummaryInput {
   title: string;
   transcript: Pick<Utterance, "t" | "ts" | "speaker" | "text">[];
+  /** The live doc, for a meeting that had one; null otherwise. */
   state: DocState | null;
   signal?: AbortSignal;
+  /** When the call started (ISO). The day of the call is taken from it in the configured time zone. */
+  startedAt?: string;
+  /** The day of the call (YYYY-MM-DD), when it is known directly. Wins over startedAt. */
+  date?: string;
+  /** Default: the time of the last line. */
+  durationSec?: number;
+  /** Default: the speakers, in the order they first spoke. */
+  attendees?: string[];
+  /** Default: every line counted, nothing failed, live transcript. */
+  coverage?: SummaryCoverage;
 }
 
 export interface SummaryResult {
@@ -71,83 +210,165 @@ export interface SummaryResult {
   model: string;
 }
 
+/** What code knows about the call besides the transcript. */
+export interface SummaryContext {
+  date: string | null;
+  attendees: string[];
+  durationSec: number | null;
+  coverage: SummaryCoverage;
+}
+
+export function summaryContext(input: SummaryInput, timeZone = "UTC"): SummaryContext {
+  const speakers: string[] = [];
+  for (const u of input.transcript) if (!speakers.includes(u.speaker)) speakers.push(u.speaker);
+  const last = input.transcript.at(-1);
+  return {
+    date: input.date ?? (input.startedAt ? localDate(input.startedAt, timeZone) : null),
+    attendees: input.attendees ?? speakers,
+    durationSec: input.durationSec ?? (last ? Math.round(last.t) : null),
+    coverage: input.coverage ?? { lines: input.transcript.length, failedUtterances: 0, transcript: "live" },
+  };
+}
+
 const norm = (s: string) =>
   s
     .toLowerCase()
     .normalize("NFKC")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 
 /**
- * Clears what the transcript does not support: an owner nobody named (neither a speaker nor a
- * name said in the call), a due date nobody said. Empty strings become null.
+ * The draft checked against the transcript: evidence looked up, owners and due dates that the
+ * transcript does not support cleared, due dates resolved, empty entries dropped.
  */
-export function groundSummary(s: MeetingSummary, transcript: SummaryInput["transcript"]): MeetingSummary {
-  const said = ` ${norm(transcript.map((u) => u.text).join(" "))} `;
-  const speakers = new Set(transcript.map((u) => norm(u.speaker)));
-  const named = (owner: string) => {
-    const o = norm(owner);
-    if (!o) return false;
-    if (speakers.has(o)) return true;
-    // "Parv" for speaker "Parv Sharma", or a name said in the call.
-    if ([...speakers].some((sp) => sp.split(" ").includes(o) || o.split(" ").includes(sp))) return true;
-    return said.includes(` ${o} `);
-  };
-  const dueSaid = (due: string) => {
-    const d = norm(due);
-    return !!d && said.includes(` ${d} `);
+export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["transcript"], ctx: SummaryContext = summaryContext({ title: "", transcript, state: null })): MeetingSummary {
+  const lines: Utterance[] = transcript.map((u, idx) => ({ ...u, idx }));
+  const said = ` ${norm(lines.map((u) => u.text).join(" "))} `;
+  const speakers = new Set(lines.map((u) => norm(u.speaker)));
+  // "Parv" for the speaker "Parv Sharma", and the other way round.
+  const sameName = (a: string, b: string) => a === b || a.split(" ").includes(b) || b.split(" ").includes(a);
+  const isSpeaker = (owner: string) => [...speakers].some((sp) => sameName(sp, owner));
+  const wasSaid = (phrase: string | null | undefined) => {
+    const p = norm(phrase ?? "");
+    return !!p && said.includes(` ${p} `);
   };
   const clean = (xs: string[]) => xs.map((x) => x.trim()).filter(Boolean);
-  return {
-    tldr: s.tldr.trim(),
-    topics: s.topics.map((t) => ({ heading: t.heading.trim(), points: clean(t.points) })).filter((t) => t.heading && t.points.length),
-    decisions: clean(s.decisions),
-    actionItems: s.actionItems
-      .filter((a) => a.task.trim())
-      .map((a) => ({
+  const evidenceFor = (e: { ts: string; quote: string }): { evidence: SummaryEvidence | null; line: Utterance | null } => {
+    const quote = e.quote.trim().replace(/^["“”']+|["“”']+$/g, "");
+    const g = ground(e.ts.trim().replace(/^\[|\]$/g, ""), quote, lines);
+    return g.ok && g.utterance ? { evidence: { ts: g.utterance.ts, speaker: g.utterance.speaker, quote }, line: g.utterance } : { evidence: null, line: null };
+  };
+
+  const decisionDetails: DecisionDetail[] = draft.decisions
+    .filter((d) => d.text.trim())
+    .map((d) => ({ text: d.text.trim(), reason: d.reason?.trim() || null, status: d.status, rejected: clean(d.rejected), evidence: evidenceFor(d.evidence).evidence }));
+
+  const actionItems: ActionItem[] = draft.actionItems
+    .filter((a) => a.task.trim())
+    .map((a) => {
+      const { evidence, line } = evidenceFor(a.evidence);
+      const name = norm(a.owner ?? "");
+      // A name in Latin script cannot be looked up in a line written in another script: there the verified line stands in for it.
+      const unreadable = !!line && !/[a-z]/i.test(line.text);
+      const owner = name && (isSpeaker(name) || wasSaid(name) || unreadable) ? a.owner!.trim() : null;
+      const due = a.due?.trim() && (wasSaid(a.dueSaid) || wasSaid(a.due)) ? a.due.trim() : null;
+      return {
         task: a.task.trim(),
-        owner: a.owner && named(a.owner) ? a.owner.trim() : null,
-        due: a.due && dueSaid(a.due) ? a.due.trim() : null,
-      })),
-    openQuestions: clean(s.openQuestions),
-    nextSteps: clean(s.nextSteps),
+        owner,
+        due,
+        dueDate: due && ctx.date ? resolveDue(due, ctx.date) : null,
+        committed: !!owner && !!line && sameName(norm(line.speaker), name),
+        evidence,
+      };
+    });
+
+  return {
+    version: 2,
+    kind: draft.kind,
+    tldr: draft.tldr.trim(),
+    topics: draft.topics.map((t) => ({ heading: t.heading.trim(), points: clean(t.points) })).filter((t) => t.heading && t.points.length),
+    decisions: decisionDetails.map((d) => d.text),
+    decisionDetails,
+    actionItems,
+    openQuestions: clean(draft.openQuestions),
+    nextSteps: [],
+    date: ctx.date,
+    attendees: ctx.attendees,
+    durationSec: ctx.durationSec,
+    coverage: ctx.coverage,
   };
 }
 
+/** Items whose cited quote was not found in the transcript. */
+export function unverifiedCount(s: Pick<MeetingSummary, "decisionDetails" | "actionItems">): number {
+  return s.decisionDetails.filter((d) => !d.evidence).length + s.actionItems.filter((a) => !a.evidence).length;
+}
+
+/** The notes as markdown. Order: what a reader acts on first (action items, decisions), then the open questions, then the key points. */
 export function summaryMarkdown(title: string, s: MeetingSummary): string {
-  const out: string[] = [`# ${title}`, "", "## TL;DR", "", s.tldr, ""];
-  if (s.topics.length) {
-    out.push("## Key points", "");
-    for (const t of s.topics) out.push(`### ${t.heading}`, "", ...t.points.map((p) => `- ${p}`), "");
-  }
-  if (s.decisions.length) out.push("## Decisions", "", ...s.decisions.map((d) => `- ${d}`), "");
+  const meta = [kindLabel(s.kind), s.date, s.durationSec ? `${Math.max(1, Math.round(s.durationSec / 60))} min` : null, s.attendees.length ? s.attendees.join(", ") : null].filter(Boolean).join(" · ");
+  const out: string[] = [`# ${title}`, "", meta, "", "## TL;DR", "", s.tldr, ""];
+  const cite = (e: SummaryEvidence | null) => (e ? ` \`${e.ts}\`` : ` (${UNVERIFIED})`);
   if (s.actionItems.length) {
     out.push("## Action items", "");
     for (const a of s.actionItems) {
-      const who = a.owner ? `**${a.owner}**: ` : "";
-      out.push(`- [ ] ${who}${a.task}${a.due ? ` (due ${a.due})` : ""}`);
+      const who = a.owner ? `**${a.owner}**${a.committed ? "" : ` (${UNCONFIRMED})`}: ` : "";
+      const due = a.due ? ` (due ${a.due}${a.dueDate ? `, ${a.dueDate}` : ""})` : "";
+      out.push(`- [ ] ${who}${a.task}${due}${cite(a.evidence)}`);
+    }
+    out.push("");
+  }
+  if (s.decisionDetails.length) {
+    out.push("## Decisions", "");
+    for (const d of s.decisionDetails) {
+      out.push(`- ${d.text}${d.status === "tentative" ? " (tentative)" : ""}${cite(d.evidence)}`);
+      if (d.reason) out.push(`  - Why: ${d.reason}`);
+      for (const r of d.rejected) out.push(`  - Not chosen: ${r}`);
     }
     out.push("");
   }
   if (s.openQuestions.length) out.push("## Open questions", "", ...s.openQuestions.map((q) => `- ${q}`), "");
-  if (s.nextSteps.length) out.push("## Next steps", "", ...s.nextSteps.map((n) => `- ${n}`), "");
+  if (s.topics.length) {
+    out.push("## Key points", "");
+    for (const t of s.topics) out.push(`### ${t.heading}`, "", ...t.points.map((p) => `- ${p}`), "");
+  }
+  const note = coverageNote(s.coverage);
+  if (note) out.push(`_${note}_`, "");
   return out.join("\n");
 }
 
 /** The notes as the summary model sees them: the rendered doc without the diagram source and the changelog. */
-function notesFor(state: DocState | null): string {
-  if (!state) return "(no notes)";
+function notesFor(state: DocState): string {
   return toMarkdown(state)
     .replace(/```mermaid[\s\S]*?```\n*/g, "")
     .trim();
 }
 
+/** How much to write for a call of this length. */
+export function sizeFor(durationSec: number | null): { topics: number; tldr: string } {
+  const min = (durationSec ?? 0) / 60;
+  if (min < 10) return { topics: 3, tldr: "1 to 2" };
+  if (min < 30) return { topics: 5, tldr: "2 to 3" };
+  if (min < 60) return { topics: 7, tldr: "2 to 3" };
+  if (min < 90) return { topics: 9, tldr: "3 to 4" };
+  return { topics: 12, tldr: "3 to 5" };
+}
+
 /** The system prompt and the user message of the summary call. */
 export function summaryRequest(config: SummaryConfig, input: SummaryInput): { system: string; prompt: string } {
+  const ctx = summaryContext(input, config.timeZone);
+  const size = sizeFor(ctx.durationSec);
   const transcript = input.transcript.map((u) => `[${u.ts}] ${u.speaker}: ${u.text}`).join("\n");
+  const about = [
+    ctx.date ? `The call was on ${weekdayOf(ctx.date)} ${ctx.date}.` : null,
+    ctx.durationSec ? `It ran about ${Math.max(1, Math.round(ctx.durationSec / 60))} minutes, ${input.transcript.length} transcript lines.` : `${input.transcript.length} transcript lines.`,
+    ctx.attendees.length ? `Speakers: ${ctx.attendees.join(", ")}.` : null,
+    `Write at most ${size.topics} topics (a standup has one per person, however many) and a TL;DR of ${size.tldr} sentences.`,
+  ];
+  const notes = input.state ? ["<live_notes>", notesFor(input.state), "</live_notes>", ""] : [];
   return {
     system: config.vocabulary ? `${SUMMARY_PROMPT}\n\n${config.vocabulary}` : SUMMARY_PROMPT,
-    prompt: [`<title>${input.title}</title>`, "", "<notes>", notesFor(input.state), "</notes>", "", "<transcript>", transcript, "</transcript>"].join("\n"),
+    prompt: [`<title>${input.title}</title>`, "", "<call>", about.filter(Boolean).join(" "), "</call>", "", ...notes, "<transcript>", transcript, "</transcript>"].join("\n"),
   };
 }
 
@@ -165,11 +386,11 @@ export class Summarizer {
       output: Output.object({ schema: SummarySchema }),
       // One call per meeting: nothing would read a cache entry of it.
       providerOptions: providerOptions(ref, this.config.effort, { cache: false }),
-      maxOutputTokens: 8000,
+      maxOutputTokens: 16000,
       abortSignal: input.signal,
     });
     addUsage(usage, res.usage, ref);
-    const summary = groundSummary(res.output, input.transcript);
+    const summary = groundSummary(res.output, input.transcript, summaryContext(input, this.config.timeZone));
     return { summary, markdown: summaryMarkdown(input.title, summary), usage, model: ref.spec };
   }
 }
@@ -228,11 +449,19 @@ export function summaryFallbackModel(main: string, env: string | undefined = pro
   return fallback === ref.spec ? null : fallback;
 }
 
+/**
+ * SUMMARY_MODEL (default Sonnet 5.5), SUMMARY_EFFORT (default medium: this one call is the
+ * product) and TEAM_TIMEZONE (default UTC; an unknown zone falls back to UTC).
+ */
 export function summaryConfigFromEnv(vocabulary = ""): SummaryConfig {
   const e = process.env.SUMMARY_EFFORT;
+  const tz = process.env.TEAM_TIMEZONE?.trim();
   return {
     model: process.env.SUMMARY_MODEL?.trim() || "anthropic/claude-sonnet-5-5",
-    effort: e === "medium" || e === "high" ? e : "low",
+    effort: e === "low" || e === "high" ? e : "medium",
     vocabulary,
+    timeZone: tz && isTimeZone(tz) ? tz : "UTC",
   };
 }
+
+export { coverageNote, kindLabel };

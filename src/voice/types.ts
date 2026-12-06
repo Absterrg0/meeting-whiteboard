@@ -94,6 +94,8 @@ export interface MeetingManifest {
   checkpoint: { seq: number; at: string; meetingSec: number } | null;
   /** Lines the scribe had handled at the checkpoint. */
   processed: number;
+  /** Utterances whose live transcription failed (after its retry). Absent in older manifests. */
+  liveFailures?: number;
   /** Complete audio files in the sink (relative paths). */
   audioFiles: string[];
   resumes: number;

@@ -6,7 +6,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
-import { emptyUsage } from "../src/agent/index.js";
 import type { SummaryInput, SummaryResult } from "../src/agent/summary.js";
 import { createApi } from "../src/voice/api.js";
 import { ScriptedVoiceSource } from "../src/voice/fakeSource.js";
@@ -15,22 +14,13 @@ import { DEFAULT_MEETING_CONFIG, type MeetingConfig } from "../src/voice/meeting
 import { shareUrl, type MeetingPublishing, type PublishJob, type PublishResult } from "../src/voice/publish.js";
 import { LocalDirSink } from "../src/voice/sink.js";
 import type { DocMode } from "../src/voice/types.js";
-import { FakeAsr, frame, recordingAgent } from "./voice-helpers.js";
+import { FakeAsr, fakeNotes, frame, recordingAgent } from "./voice-helpers.js";
 
 export const GUILD = "111111111111111111";
 export const CHANNEL = "222222222222222222";
 export const TAMSIN = { userId: "910000000000000001", name: "Tamsin" };
 export const OKELLO = { userId: "910000000000000002", name: "Okello" };
 export const SECRET = "meeting-secret-0123456789abcdef";
-
-export const FAKE_SUMMARY = { tldr: "The release moves to Monday.", topics: [{ heading: "Release", points: ["4.2 ships on Monday."] }], decisions: ["Ship 4.2 on Monday."], actionItems: [{ task: "Update the release calendar", owner: "Okello", due: "today" }], openQuestions: [], nextSteps: [] };
-
-export const fakeNotes = (model = "anthropic/claude-sonnet-5-5"): SummaryResult => ({
-  summary: FAKE_SUMMARY,
-  markdown: "# Call\n\n## TL;DR\n\nThe release moves to Monday.\n",
-  usage: { ...emptyUsage(), calls: 1, costUsd: 0.02, inputTokens: 3000, outputTokens: 900 },
-  model,
-});
 
 export interface SetupOptions {
   defaultDoc?: DocMode;
@@ -54,7 +44,7 @@ export function setup(opts: SetupOptions = {}) {
     opts.summarize === undefined
       ? async (input: SummaryInput): Promise<SummaryResult> => {
           summaries.push(input);
-          return fakeNotes();
+          return fakeNotes(input);
         }
       : opts.summarize;
   const jobs: PublishJob[] = [];

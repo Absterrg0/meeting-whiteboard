@@ -7,23 +7,32 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { emptyUsage } from "../src/agent/llm.js";
-import type { MeetingSummary, SummaryInput } from "../src/agent/summary.js";
+import { groundSummary, type MeetingSummary, type SummaryInput } from "../src/agent/summary.js";
 import { emptyState, type DocState } from "../src/core/types.js";
 import { compareArms, findState, gradeNotesCheck, loadCases, planCalls, runNotesEval, storedLiveCost, type JudgeInput, type NotesReport } from "../src/eval-notes.js";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
-const NOTES: MeetingSummary = {
-  tldr: "The 4.2 release moves to Monday.",
-  topics: [{ heading: "Release", points: ["4.2 moves from Friday to next Monday."] }],
-  decisions: ["Ship 4.2 next Monday instead of Friday."],
-  actionItems: [
-    { task: "Update the release calendar", owner: "Okello", due: "today" },
-    { task: "Write the note to support about the new date", owner: null, due: null },
-  ],
-  openQuestions: [],
-  nextSteps: [],
-};
+const LINES = [
+  { t: 168, ts: "00:02:48", speaker: "Tamsin", text: "Then 4.2 moves to next Monday. Okello, can you update the release calendar?" },
+  { t: 175, ts: "00:02:55", speaker: "Okello", text: "Will do, today." },
+  { t: 182, ts: "00:03:02", speaker: "Tamsin", text: "Somebody should write that note to support, we can sort out who later." },
+];
+const NOTES: MeetingSummary = groundSummary(
+  {
+    kind: "standup",
+    topics: [{ heading: "Release", points: ["4.2 moves from Friday to next Monday."] }],
+    decisions: [{ text: "Ship 4.2 next Monday instead of Friday.", reason: null, status: "firm", rejected: [], evidence: { ts: "00:02:48", quote: "Then 4.2 moves to next Monday" } }],
+    actionItems: [
+      { task: "Update the release calendar", owner: "Okello", due: "today", dueSaid: "today", evidence: { ts: "00:02:55", quote: "Will do, today" } },
+      { task: "Write the note to support about the new date", owner: null, due: null, dueSaid: null, evidence: { ts: "00:03:02", quote: "Somebody should write that note to support" } },
+    ],
+    openQuestions: [],
+    tldr: "The 4.2 release moves to Monday.",
+  },
+  LINES,
+  { date: "2026-11-17", attendees: ["Tamsin", "Okello"], durationSec: 190, coverage: { lines: 3, failedUtterances: 0, transcript: "live" } },
+);
 
 function fakes(opts: { failJudgeFor?: string } = {}) {
   const summarized: SummaryInput[] = [];
@@ -55,7 +64,7 @@ describe("notes eval", () => {
     for (const c of cases) {
       expect(c.transcript.length, c.name).toBeGreaterThan(5);
       expect(c.checks.length, c.name).toBeGreaterThan(3);
-      for (const k of c.checks) if (k.type !== "llm") expect(() => new RegExp(k.type === "action" ? k.task : k.pattern, "i"), k.id).not.toThrow();
+      for (const k of c.checks) if (k.type !== "llm" && k.type !== "kind") expect(() => new RegExp(k.type === "action" ? k.task : k.pattern, "i"), k.id).not.toThrow();
     }
     // From expected/ only the judge checks are used: the regex checks there are about the doc and the diagram.
     expect(cases.find((c) => c.name === "quick-smoke")!.checks.map((k) => k.type)).toEqual(["llm", "llm", "llm", "llm"]);
@@ -72,6 +81,13 @@ describe("notes eval", () => {
     expect(g({ type: "action", id: "a", desc: "", task: "support", owner: null }).pass).toBe(true);
     expect(g({ type: "action", id: "a", desc: "", task: "calendar", owner: null }).pass).toBe(false);
     expect(g({ type: "action", id: "a", desc: "", task: "nothing like this" }).reason).toMatch(/no action item/);
+    // The date the words resolve to, and whether the owner took the task on in their own words.
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", dueDate: "2026-11-17", committed: true }).pass).toBe(true);
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", dueDate: "2026-11-18" }).reason).toMatch(/due date is 2026-11-17, expected 2026-11-18/);
+    expect(g({ type: "action", id: "a", desc: "", task: "calendar", committed: false }).pass).toBe(false);
+    expect(g({ type: "action", id: "a", desc: "", task: "support", dueDate: null, committed: false }).pass).toBe(true);
+    expect(g({ type: "kind", id: "k", desc: "", kind: "standup" }).pass).toBe(true);
+    expect(g({ type: "kind", id: "k", desc: "", kind: "customer" }).reason).toBe("kind is standup, expected customer");
     expect(g({ type: "notes_includes", id: "a", desc: "", pattern: "monday" }).pass).toBe(true);
     expect(g({ type: "notes_excludes", id: "a", desc: "", pattern: "friday" }).pass).toBe(true);
   });
@@ -96,6 +112,11 @@ describe("notes eval", () => {
     expect(qs).toMatchObject({ passed: 3, total: 4, model: "fake/notes" });
     expect(qs.results.find((r) => r.id === "limit-300")!.pass).toBe(false);
     expect(qs.unsupported).toHaveLength(1);
+    // How many decisions and action items carry a quote that was found in the transcript.
+    expect(qs.evidence).toEqual({ items: 3, verified: 3 });
+    expect(run.byArm.transcript!.evidence).toEqual({ items: 6, verified: 6 });
+    // The day of the call reaches the notes call, for due dates.
+    expect(f.summarized.find((s) => s.transcript === cases.find((c) => c.name === "notes-standup")!.transcript)!.date).toBe("2026-11-17");
     expect(qs.usage.summary.costUsd).toBe(0.01);
     expect(qs.usage.judge.costUsd).toBe(0.02);
     // The standup mixes judge checks with checks graded in code.
@@ -121,7 +142,7 @@ describe("notes eval", () => {
   });
 
   it("compares the arms against a noise margin", () => {
-    const r = (arm: NotesReport["arm"], passed: number): NotesReport => ({ name: "a", arm, stateFile: null, results: [], passed, total: 20, unsupported: [], usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "", summary: null, markdown: "" });
+    const r = (arm: NotesReport["arm"], passed: number): NotesReport => ({ name: "a", arm, stateFile: null, results: [], passed, total: 20, unsupported: [], evidence: { items: 0, verified: 0 }, usage: { summary: emptyUsage(), judge: emptyUsage() }, model: "", summary: null, markdown: "" });
     expect(compareArms([r("transcript", 16), r("state", 19)])).toMatchObject({ delta: -3, withinNoise: true });
     expect(compareArms([r("transcript", 15), r("state", 19)])).toMatchObject({ delta: -4, withinNoise: false });
     expect(compareArms([r("transcript", 15)])).toBeNull();

@@ -51,7 +51,7 @@ describe("prompt caching by kind of call", () => {
   });
 
   it("the summary call is not written to the cache, and is priced as plain input", async () => {
-    const model = mockModel(JSON.stringify({ tldr: "Sessions move to Postgres.", topics: [], decisions: [], actionItems: [], openQuestions: [], nextSteps: [] }));
+    const model = mockModel(JSON.stringify({ kind: "design", topics: [], decisions: [], actionItems: [], openQuestions: [], tldr: "Sessions move to Postgres." }));
     setModelFactory(() => model);
     const r = await new Summarizer({ model: "anthropic/claude-sonnet-5-5", effort: "low" }).run({ title: "Sessions", transcript: TRANSCRIPT, state: null });
     expect(r.summary.tldr).toBe("Sessions move to Postgres.");
