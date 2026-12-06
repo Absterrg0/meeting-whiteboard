@@ -1,0 +1,90 @@
+/**
+ * The notes code on the repo's real eval transcripts, with a fake model that returns the draft
+ * the paid check's model wrote (out/notes-first-measurement.md). What the page and Kurama see
+ * must come from the transcript, not from which line the model happened to quote. No network.
+ */
+import { readFileSync } from "node:fs";
+import { MockLanguageModelV4 } from "ai/test";
+import { afterEach, describe, expect, it } from "vitest";
+import { setModelFactory } from "../src/agent/llm.js";
+import { Summarizer, type SummaryDraft, type SummaryResult } from "../src/agent/summary.js";
+import { parseTranscript } from "../src/ingest/transcript.js";
+
+const transcript = (name: string) => parseTranscript(readFileSync(new URL(`../transcripts/${name}.jsonl`, import.meta.url), "utf8"));
+const ev = (ts: string, quote: string) => ({ ts, quote });
+const item = (task: string, owner: string | null, due: string | null, evidence: { ts: string; quote: string }) => ({ task, owner, due, dueSaid: due, evidence });
+const draft = (d: Partial<SummaryDraft>): SummaryDraft => ({ kind: "design", topics: [], decisions: [], actionItems: [], openQuestions: [], tldr: "t", ...d });
+
+/** One notes call with a fake model that answers `d`. */
+async function notes(name: string, d: SummaryDraft): Promise<SummaryResult> {
+  const model = new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: "text", text: JSON.stringify(d) }],
+      finishReason: { unified: "stop", raw: "end_turn" },
+      usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+      warnings: [],
+    }),
+  });
+  setModelFactory(() => model);
+  return new Summarizer({ model: "anthropic/claude-sonnet-5-5", effort: "medium" }).run({ title: name, transcript: transcript(name), state: null });
+}
+
+afterEach(() => setModelFactory(null));
+
+describe("an owner who took the task on is confirmed, whichever line the model cites", () => {
+  it("adv-interleaved: Sana offers at 00:14:40, the model cites Eli at 00:14:50", async () => {
+    const r = await notes(
+      "adv-interleaved",
+      draft({
+        actionItems: [
+          item("Run the export load test (benchmark) to tune worker concurrency.", "Sana", "next Tuesday", ev("00:14:50", "Sana owns export load test next Tuesday")),
+          item("Complete the migration review.", "Eli", "Friday", ev("00:14:50", "I own migration review Friday.")),
+          // Nobody took it: Victor's only line about it is a refusal.
+          item("Add queue fairness instrumentation.", "Victor", null, ev("00:15:17", "No action assigned for that now.")),
+        ],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.owner, a.committed, a.evidence?.speaker])).toEqual([
+      ["Sana", true, "Eli"],
+      ["Eli", true, "Eli"],
+      ["Victor", false, "Eli"],
+    ]);
+    expect(r.markdown).toContain("- [ ] **Sana**: Run the export load test");
+    expect(r.markdown).not.toContain("**Sana** (assigned, not confirmed)");
+  });
+
+  it("adv-asr-messy: Ivo commits at 00:16:02, the model cites Mara at 00:24:02, eight minutes later", async () => {
+    const r = await notes(
+      "adv-asr-messy",
+      draft({
+        actionItems: [
+          item("Follow up with security to confirm key rotation for encrypted storage on the bridges.", "Ivo", "Friday", ev("00:24:02", "Ivo owns follow-up by Friday.")),
+          // Mara gives it at 00:15:26; Pavel answers "yep next Tuesday" two lines later.
+          item("Validate duplicate and out-of-order replay against the Kafka consumer.", "Pavel", "next Tuesday", ev("00:15:26", "Pavel validate duplicate and out-of-order replay against Kafka consumer")),
+        ],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
+      ["Ivo", true],
+      ["Pavel", true],
+    ]);
+  });
+
+  it("adv-flipflop: an owner who only said yes to something else, or said no, stays unconfirmed", async () => {
+    const r = await notes(
+      "adv-flipflop",
+      draft({
+        actionItems: [
+          // Lena asks Omar at 00:13:38. Omar's nearby lines are "I will check attestations Thursday" (another task) and a refusal.
+          item("Write the cache invalidation note.", "Omar", "Friday", ev("00:13:38", "Omar, write cache invalidation?")),
+          // Lena's own line.
+          item("Write the cache invalidation note.", "Lena", "Friday", ev("00:13:53", "I will own invalidation note by Friday.")),
+        ],
+      }),
+    );
+    expect(r.summary.actionItems.map((a) => [a.owner, a.committed])).toEqual([
+      ["Omar", false],
+      ["Lena", true],
+    ]);
+  });
+});

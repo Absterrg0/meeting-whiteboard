@@ -75,7 +75,7 @@ describe("notes: the draft checked against the transcript", () => {
     expect(off.decisionDetails[0]!.evidence).toMatchObject({ ts: "00:02:48", speaker: "Tamsin Hale" });
   });
 
-  it("an owner counts as committed only when the cited line is their own", () => {
+  it("an owner counts as committed only when they took it on in their own words", () => {
     expect(s.actionItems.map((a) => [a.task, a.owner, a.committed])).toEqual([
       ["Update the release calendar", "Okello", true],
       // Named in the call, never agreed: kept as the owner, flagged.

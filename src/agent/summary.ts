@@ -7,7 +7,8 @@
  *    is looked up with the same matcher the live scribe's operations go through (core/grounding);
  *    an item whose quote is not found stays in the notes, marked as unverified (evidence: null);
  *  - an action item's owner must be a speaker or a name said in the call, and counts as having
- *    committed only when the cited line is their own;
+ *    committed when they took the task on in their own words (ownerTookItOn): the cited line is
+ *    theirs, or they said an acceptance next to it or one about the same task elsewhere;
  *  - a due date must have been said, and is resolved to a calendar date when the words name one day.
  *
  * The stored summary (summary.json) is version 2. The fields of version 1 keep their names and
@@ -93,7 +94,7 @@ export interface ActionItem {
   due: string | null;
   /** The due date as a calendar date (YYYY-MM-DD) when the words name one day; else null. */
   dueDate: string | null;
-  /** True when the owner took the task on in their own words (the cited line is theirs). False: someone else gave it to them, or nobody owns it. */
+  /** True when the owner took the task on in their own words (see ownerTookItOn). False: someone else gave it to them and they never said yes, or nobody owns it. */
   committed: boolean;
   /** null: the cited quote was not found in the transcript. */
   evidence: SummaryEvidence | null;
@@ -237,6 +238,62 @@ const norm = (s: string) =>
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
     .trim();
 
+/** "Tamsin" for the speaker "Tamsin Hale", and the other way round (both normalized). */
+const sameName = (a: string, b: string) => a === b || a.split(" ").includes(b) || b.split(" ").includes(a);
+
+/** A line where the speaker takes something on: "I'll do it", "I can do benchmark instead", "yep next Tuesday", "मैं कर दूँगी". */
+const ACCEPTS = /\b(i'?ll|i will|i can|i own|i'?ve got|i take|will do|on it|mine|yes|yep|yeah|sure|okay|ok|fine|haan|theek hai|thik hai|karunga|karungi|kar dunga|kar dungi|kar lunga|kar lungi)\b|हाँ|हां|ठीक है|करूँगा|करूँगी|करूंगा|करूंगी|दूँगा|दूँगी|दूंगा|दूंगी|लूँगा|लूँगी/i;
+/** A line where the speaker turns something down: "I will not take ...", "No, I cannot take another action". */
+const DECLINES = /\b(i|i'm|i am|me)\b[^.;!?]{0,40}\b(not|cannot|can't|won't|unable|don't)\b|\b(main|mai|mujhse)\b[^.;!?]{0,40}\b(nahi|nahin|nahi hoga)\b|(मैं|मुझसे)[^।.;!?]{0,40}नहीं/i;
+const flat = (text: string) => text.replace(/[’‘]/g, "'");
+const acceptsTask = (text: string) => ACCEPTS.test(flat(text)) && !declinesTask(text);
+const declinesTask = (text: string) => DECLINES.test(flat(text));
+
+/** Words that say nothing about which task a line is about. */
+const FILLER = new Set(
+  "about after also before could does done from have here into just like need next okay owns should take takes task than that their them then there they this today tomorrow week what when which will with would yeah your monday tuesday wednesday thursday friday saturday sunday month".split(" "),
+);
+/** Content words of a text, cut to five letters so "encrypted" meets "encryption" and "bridges" meets "bridge". */
+function stems(text: string, skip: Set<string>): Set<string> {
+  return new Set(
+    norm(text)
+      .split(" ")
+      .filter((w) => w.length >= 4 && !FILLER.has(w) && !skip.has(w))
+      .map((w) => w.slice(0, 5)),
+  );
+}
+const shared = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length;
+
+/** How close a line has to be to the cited line to count as part of the same exchange. */
+const NEAR_LINES = 3;
+const NEAR_SEC = 90;
+
+/**
+ * Whether `owner` took the task on in their own words. Decided from the transcript, not from
+ * which line the model happened to quote:
+ *  - the cited line is the owner's, and it is not a refusal;
+ *  - or the owner said an acceptance within a few lines of the cited line that is about this task
+ *    (shares a word with it) or is short ("yep next Tuesday");
+ *  - or the owner said an acceptance anywhere in the call that shares two content words with the
+ *    task and the cited line ("I will check bridge disk encryption by Friday" eight minutes before
+ *    "Encryption stays open ... Ivo owns follow-up by Friday").
+ */
+function ownerTookItOn(owner: string, task: string, cited: Utterance | null, lines: Utterance[]): boolean {
+  const name = norm(owner);
+  if (!name) return false;
+  const isOwner = (u: Utterance) => sameName(norm(u.speaker), name);
+  if (cited && isOwner(cited)) return !declinesTask(cited.text);
+  const names = new Set(lines.flatMap((u) => norm(u.speaker).split(" ")));
+  const about = stems(`${task} ${cited?.text ?? ""}`, names);
+  return lines.some((u) => {
+    if (!isOwner(u) || !acceptsTask(u.text)) return false;
+    const words = stems(u.text, names);
+    const near = !!cited && Math.abs(u.idx - cited.idx) <= NEAR_LINES && Math.abs(u.t - cited.t) <= NEAR_SEC;
+    if (near && (shared(words, about) >= 1 || norm(u.text).split(" ").length <= 6)) return true;
+    return shared(words, about) >= 2;
+  });
+}
+
 /**
  * The draft checked against the transcript: evidence looked up, owners and due dates that the
  * transcript does not support cleared, due dates resolved, empty entries dropped.
@@ -245,8 +302,6 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
   const lines: Utterance[] = transcript.map((u, idx) => ({ ...u, idx }));
   const said = ` ${norm(lines.map((u) => u.text).join(" "))} `;
   const speakers = new Set(lines.map((u) => norm(u.speaker)));
-  // "Tamsin" for the speaker "Tamsin Hale", and the other way round.
-  const sameName = (a: string, b: string) => a === b || a.split(" ").includes(b) || b.split(" ").includes(a);
   const isSpeaker = (owner: string) => [...speakers].some((sp) => sameName(sp, owner));
   const wasSaid = (phrase: string | null | undefined) => {
     const p = norm(phrase ?? "");
@@ -277,7 +332,7 @@ export function groundSummary(draft: SummaryDraft, transcript: SummaryInput["tra
         owner,
         due,
         dueDate: due && ctx.date ? resolveDue(due, ctx.date) : null,
-        committed: !!owner && !!line && sameName(norm(line.speaker), name),
+        committed: !!owner && ownerTookItOn(owner, a.task, line, lines),
         evidence,
       };
     });
