@@ -1,0 +1,63 @@
+# Fabricated call 2: product planning, Hindi and English switching mid-sentence, 4 people.
+# Same format as m1-standup.txt.
+title: Kakashi v2 planning
+date: 2026-12-07
+person: Aarav | hi-IN-MadhurNeural | rate=+2% | pitch=+0Hz | gain=-3 | noise=room
+person: Priya | hi-IN-SwaraNeural | rate=+8% | pitch=+0Hz | gain=-5 | noise=none
+person: Rohan | en-IN-PrabhatNeural | rate=+10% | pitch=+0Hz | gain=-1 | noise=keyboard
+person: Sneha | en-IN-NeerjaExpressiveNeural | rate=-4% | pitch=+0Hz | gain=-10 | noise=room
+---
+Aarav: Okay, तो आज का agenda simple है। Kakashi v2 में क्या जाएगा, कौन करेगा, और कब तक। Umm, हमारे पास basically तीन features हैं list में।
+Aarav: पहला, notes page पे Hindi transcript download. दूसरा, action items का Linear integration. और तीसरा, Slack support, जो Vidyut Learning वालों ने माँगा था।
+Priya: Slack वाला मुझे लगता है अभी नहीं करना चाहिए। हमारे सारे users अभी Discord पे हैं, और Slack का voice API, मतलब, वो huddles वाला, उसका तो कोई public API है ही नहीं properly।
+Rohan: हाँ, I agree. Slack में bot huddle join नहीं कर सकता, I checked last month. तो वो pure engineering effort होगा बिना किसी result के।
+Aarav: Hmm. Vidyut वाले नाराज़ होंगे थोड़ा, but fine. तो decision, Slack support अभी नहीं, हम Discord पे ही रहेंगे for now, January में दोबारा देखेंगे।
+Sneha: Can we write that down as, like, revisit in January? ताकि भूल ना जाएँ।
+Aarav: हाँ, revisit in January. Okay, पहला feature, Hindi transcript download. Rohan, ये तुम्हारा area है, frontend.
+Rohan: हाँ, ये मैं कर लूँगा। Download button, और file में दोनों होंगे, Devanagari भी और roman भी, अगर हम transliteration add करें तो।
+Priya: Transliteration के लिए कोई library है क्या, या फिर हमें model लगाना पड़ेगा?
+Rohan: Library है, indic transliteration, Python वाली। पर हम Node में हैं, so, मैं देखता हूँ, शायद एक small script चला दें build time पे।
+Aarav: ठीक है, scope छोटा रखो। पहले सिर्फ़ Devanagari, जैसा transcript है वैसा, roman वाला बाद में। कब तक हो जाएगा?
+Rohan: Eighteen December. Friday नहीं, उसके बाद वाला Friday, अठारह तारीख़।
+Aarav: Eighteen December, done. अब Linear integration. ये थोड़ा बड़ा है। Rohan, तुम ये भी ले सकते हो क्या, क्योंकि UI side पे भी काम है इसमें?
+Rohan: Honestly नहीं, मैं ये नहीं ले पाऊँगा। मेरे पास share page का mobile fix है, dark mode है, और अब download भी। Linear वाला मैं ले लूँ तो सब late होगा। Sorry, but no.
+Aarav: Fair enough. Priya, तुमने standup में बोला था कि तुम Linear sync पे already काम कर रही हो?
+Priya: हाँ, webhook side मैंने शुरू किया है। ठीक है, मैं ले लेती हूँ पूरा Linear integration, UI भी। पर मुझे Rohan से एक दिन चाहिए होगा, design review के लिए।
+Rohan: वो एक दिन, हाँ, वो चल जाएगा, review कर दूँगा।
+Aarav: Perfect. Priya, deadline?
+Priya: Twenty third December. मतलब, Christmas से पहले। उससे पहले possible नहीं है, GitHub app वाला access भी आज मिलेगा तब शुरू होगा properly।
+Aarav: Twenty three December, okay. अब सबसे बड़ा सवाल, release date.
+Aarav: मेरा proposal है कि v2 हम fifteen December को release करें, Tuesday. Customer pilot January में है, तो हमें दो हफ़्ते का buffer मिल जाएगा।
+Priya: Fifteen? पर तब तो Linear वाला नहीं होगा उसमें।
+Aarav: हाँ, Linear वाला v2.1 में जाएगा, वो अलग release. Fifteen को सिर्फ़ download और bug fixes.
+Rohan: Download तो eighteen को है, मैंने अभी बोला।
+Aarav: Hmm, true. तो... okay, fifteen को release, जो ready है वो, download उसके बाद। ठीक है? Let's say fifteen December final.
+Sneha: Wait, wait, एक problem है। Security review का क्या? Vidyut Learning वालों ने बोला था कि pilot से पहले उन्हें हमारा security checklist चाहिए, और data India region में होना चाहिए। उसमें कम से कम एक हफ़्ता लगेगा।
+Aarav: एक हफ़्ता पूरा?
+Sneha: हाँ, मुझे audio retention check करना है, कितने दिन रखते हैं, encryption, access logs. और अभी audio हम thirty days रख रहे हैं, उनको शायद seven days चाहिए होगा।
+Priya: Seven days वाला change तो छोटा है, config है बस।
+Sneha: Config छोटा है, पर verify करना, document करना, उसमें time लगेगा। मैं fifteen तक नहीं कर पाऊँगी, seriously.
+Aarav: Okay, तो फिर हम release date बदल देते हैं। Fifteen नहीं, twenty two December. Tuesday ही है वो भी। तब तक download भी आ जाएगा, eighteen को, और security review भी।
+Rohan: Twenty two works for me.
+Priya: Twenty two, ठीक है। पर Linear वाला तब भी नहीं होगा, twenty three है उसकी date.
+Aarav: हाँ, Linear v2.1 में ही, January first week. तो final, v2 release twenty two December, Hindi download के साथ, Linear नहीं।
+Sneha: And security review checklist, मैं Friday तक draft भेज दूँगी, eleven December. फिर बाकी हफ़्ता verify करने में।
+Aarav: Friday, eleven December, Sneha. Good. Audio retention seven days करने का decision भी हम अभी ले लें?
+Priya: मेरे हिसाब से हाँ, कोई नहीं सुनता पुराना audio. Notes और transcript रहते हैं, audio का क्या काम।
+Sneha: Seven days, हाँ, मैं agree. Customer को भी यही बोलेंगे।
+Aarav: Done, audio retention seven days. Priya, वो config change तुम कर दोगी?
+Priya: हाँ, वो मैं कल कर दूँगी, Tuesday, पाँच minute का काम है।
+Aarav: Okay. अब एक चीज़ और, pricing page. Website पे pricing दिखाना है या नहीं?
+Rohan: मुझे लगता है अभी pricing page नहीं, January के बाद. हमारे पास अभी सिर्फ़ एक paying customer है, pilot है basically।
+Sneha: पर Vidyut वाले पूछेंगे per seat कितना। Aarav, तुमने उनको कुछ number बोला था?
+Aarav: हाँ, मैंने rough estimate दिया था, twelve hundred rupees per seat per month, पर वो final नहीं है, estimate था बस।
+Priya: Twelve hundred थोड़ा कम नहीं है? हमारा API cost per meeting, umm, notes call का, around twelve cents आता है।
+Aarav: हाँ, पर उनके forty seats हैं, और हर कोई रोज़ call नहीं करता। Calculation मैं कर लूँगा, Wednesday तक, और Vidyut को pilot proposal भी भेज दूँगा।
+Aarav: तो pricing page अभी नहीं, January में। मेरा action, Wednesday तक pricing calculation और pilot proposal.
+Rohan: एक छोटी सी बात, Kakashi का नाम notes में कभी कभी Kakashi bot आता है, कभी Kakashi. Consistent कर दें?
+Aarav: हाँ, वो vocabulary file में डाल दो, ज़्यादा discuss नहीं करते। Okay, recap करता हूँ।
+Aarav: Slack support नहीं, Discord only, January में revisit. Hindi download Rohan, eighteen December. Linear integration Priya, twenty three December, Rohan ने मना किया था, Priya ने ले लिया।
+Aarav: Release v2 twenty two December, fifteen नहीं। Security checklist Sneha, Friday eleven December. Audio retention seven days, Priya कल। Pricing page January में, और मेरा pricing calculation Wednesday तक।
+Sneha: Sounds right.
+Priya: हाँ, सही है।
+Aarav: अच्छा thank you सबको, अच्छी call थी। Bye.

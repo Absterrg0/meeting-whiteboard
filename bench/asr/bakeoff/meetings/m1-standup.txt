@@ -1,0 +1,56 @@
+# Fabricated call 1: daily standup, Hinglish, 5 people. Written for the ASR bake-off
+# (bench/asr/bakeoff/README.md). Hindi in Devanagari, English words in Latin script, as the
+# TTS voices read them. "(−0.6)" after a name: the line starts 0.6 s before the previous one
+# ends (an interruption). "(+2.0)": a 2 s pause before it. Default pause: 0.4 to 1.1 s.
+title: Daily standup
+date: 2026-12-07
+person: Aarav | hi-IN-MadhurNeural | rate=+4% | pitch=+0Hz | gain=-2 | noise=room
+person: Priya | hi-IN-SwaraNeural | rate=+10% | pitch=+0Hz | gain=-6 | noise=keyboard
+person: Rohan | en-IN-PrabhatNeural | rate=+6% | pitch=+0Hz | gain=0 | noise=none
+person: Sneha | en-IN-NeerjaNeural | rate=+0% | pitch=+0Hz | gain=-9 | noise=room
+person: Kabir | hi-IN-MadhurNeural | rate=-8% | pitch=-14Hz | gain=-4 | noise=keyboard
+---
+Aarav: हाँ, good morning everyone. सब आ गए? Priya, Rohan, Sneha... Kabir भी है। ठीक है, चलो start करते हैं, ज़्यादा time नहीं लेंगे, ten thirty पे मेरी एक और call है।
+Aarav: Priya, तुम पहले बोलो।
+Priya: Okay. तो कल मैंने, umm, Kurama के webhook handler पे काम किया। GitHub से जो pull request events आते हैं ना, उनका retry logic था, वो मैंने finish कर दिया, merge भी हो गया।
+Priya: आज मैं Linear sync पे जाऊँगी। मतलब जब Kakashi notes में action item बनाता है, वो Linear में ticket बन जाए, owner के साथ।
+Priya: Blocker एक है। मुझे GitHub app की settings में admin access चाहिए, वरना मैं webhook secret rotate नहीं कर सकती। अभी सिर्फ़ Aarav के पास है।
+Aarav: हाँ हाँ, मैं आज ही दे देता हूँ। Standup के बाद, promise.
+Priya: Thanks. बस इतना ही।
+Aarav: Rohan?
+Rohan: Yeah. So yesterday I finished the share page. The meeting notes page on Vercel, जो public link जाता है। वो अब mobile पे भी ठीक दिखता है, पहले table overflow हो रहा था।
+Rohan: Today, umm, मैं dark mode करूँगा और फिर वो copy button, जो Sneha ने बोला था, transcript copy करने वाला।
+Rohan: Pull request मैं Wednesday तक डाल दूँगा, दोनों चीज़ें एक साथ।
+Sneha (-0.5): Rohan, एक second, copy button में timestamps भी आएँगे क्या?
+Rohan: हाँ, timestamps के साथ, speaker name के साथ. Blocker कोई नहीं।
+Aarav: Good. Sneha, तुम्हारा?
+Sneha: Okay so, कल मैं पूरा दिन testing कर रही थी Kakashi की। मतलब real Discord channel में, तीन लोगों के साथ।
+Sneha: एक bug मिला, थोड़ा serious है। अगर call में दो minute तक कोई नहीं बोलता, तो Kakashi call छोड़ देता है। लोग बैठे हैं, बस चुप हैं, फिर भी bot निकल जाता है।
+Kabir (-0.4): वो empty timeout है ना? वो तो humans count पे होना चाहिए, silence पे नहीं।
+Sneha: Exactly, वही मुझे भी लगा। पर practically वो silence पे निकल रहा है। मैंने logs save कर लिए हैं।
+Sneha: तो आज मैं इसका Linear ticket बनाऊँगी, logs के साथ, और Kabir को assign कर दूँगी, अगर Kabir okay है तो।
+Kabir: हाँ, okay, मुझे दे दो, मैं देख लूँगा।
+Sneha: और दूसरा, regression suite में अभी thirty seven tests हैं, सब pass हो रहे हैं, except one, वो flaky है, Docker Compose वाला। Blocker... नहीं, कोई blocker नहीं।
+Aarav: ठीक है। Kabir, तुम?
+Kabir: हाँ, तो, कल मैंने... मैंने, actually, कल मैंने hp-4 पे faster-whisper का benchmark दोबारा चलाया। Turbo model, six threads पे।
+Kabir: Hindi का WER thirty five percent आ रहा है, पर उसमें बहुत सारा spelling का फ़र्क़ है, मतलब शब्द सही सुना पर अलग लिखा।
+Kabir: और एक चीज़, जब hp-4 busy होता है, तो live transcript fourteen percent तक पीछे चला जाता है। Lag बढ़ जाता है।
+Aarav: Fourteen percent of what, time?
+Kabir: हाँ, real time से fourteen percent slower, जब दूसरा job चल रहा हो।
+Kabir: आज मैं Sneha वाला bug देखूँगा, empty timeout वाला, और फिर memory check करूँगा, container अभी three GB के आस पास जा रहा है।
+Kabir: Blocker... हाँ, एक छोटा सा। मुझे Maritime box का access चाहिए, comparison के लिए। Aarav, वो तुम्हारे account से होगा ना?
+Aarav: हाँ, वो मैं Priya वाले access के साथ ही कर दूँगा, आज ही।
+Aarav: Okay मेरा जल्दी से। कल मैंने customer वाली proposal लिखी, Vidyut Learning के लिए, उनकी call कल है, Tuesday को।
+Aarav: आज मैं release notes लिखूँगा, और, umm, Priya और Kabir का access। Blocker नहीं है।
+Priya (-0.6): Aarav, release किस दिन है, Friday?
+Aarav: हाँ, plan यही है कि Friday को release, अगर Sneha वाला bug तब तक fix हो जाए। नहीं तो Monday।
+Sneha: Bug fix नहीं हुआ तो मैं release को block करूँगी, बता रही हूँ अभी से।
+Aarav: हाँ, fair. तो Kabir, वो bug Thursday शाम तक हो सकता है?
+Kabir: Thursday तक कोशिश करूँगा, पर पक्का नहीं बोल सकता। Logs देखने के बाद बताता हूँ।
+Aarav: ठीक है, Thursday को देखते हैं। Rohan, तुम्हारा pull request Wednesday तक, right?
+Rohan: Yes, Wednesday.
+Aarav: Good. और एक चीज़, Friday को team lunch है, Sneha organise कर रही है, सब आना।
+Sneha: हाँ, one o'clock, office के पास वाली जगह। Vegetarian options भी हैं।
+Aarav: अच्छा, okay. बस, थैंक्यू everyone. Bye.
+Priya: Bye.
+Rohan: Thanks, bye.

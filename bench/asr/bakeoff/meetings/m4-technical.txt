@@ -1,0 +1,135 @@
+# Fabricated call 4: 30-minute technical meeting in mixed Hindi and English, with numbers, names
+# and the team's product terms (config/vocabulary.txt), and a decision reversed near the end.
+# Sneha joins late. Same format as m1-standup.txt.
+title: Kakashi hosting and ASR review
+date: 2026-12-09
+person: Aarav | hi-IN-MadhurNeural | rate=+3% | pitch=+0Hz | gain=-3 | noise=room
+person: Priya | hi-IN-SwaraNeural | rate=+9% | pitch=+0Hz | gain=-5 | noise=keyboard
+person: Kabir | hi-IN-MadhurNeural | rate=-7% | pitch=-14Hz | gain=-1 | noise=none
+person: Rohan | en-IN-PrabhatNeural | rate=+8% | pitch=+0Hz | gain=-7 | noise=keyboard
+person: Sneha | en-IN-NeerjaNeural | rate=+0% | pitch=+0Hz | gain=-10 | noise=room
+---
+Aarav: Okay, recording चालू है, Kakashi भी join हो गया है, देख रहा हूँ। तो आज का topic है Kakashi का hosting, और speech recognition, ASR. Sneha थोड़ी देर में join करेगी, उसकी एक customer call चल रही है।
+Aarav: Kabir, तुमने benchmark चलाया था, पहले वो numbers बता दो, फिर हम decide करेंगे कि कहाँ host करना है।
+Kabir: हाँ। तो, umm, setup पहले बता देता हूँ। hp-4 पे, faster-whisper, large-v3-turbo model, int8, six threads पे pinned. Container की limit five GB है memory की।
+Kabir: Live pass, मतलब जो call के दौरान हर utterance को transcribe करता है, उसका RTF zero point three है। मतलब एक minute के audio को अठारह seconds लगते हैं।
+Kabir: और final pass, जो call के बाद पूरी call दोबारा transcribe करता है beam search के साथ, उसका RTF zero point five है, थोड़ा ज़्यादा।
+Priya: Zero point five, मतलब एक घंटे की call के लिए तीस minute लगेंगे notes से पहले?
+Kabir: हाँ, roughly तीस minute, अगर box पे और कुछ नहीं चल रहा।
+Rohan: That's a lot. Users तो call खत्म होते ही notes देखना चाहते हैं।
+Kabir: हाँ, वो problem है। Accuracy भी बता देता हूँ। English में WER seven percent है, बहुत अच्छा। Hindi में thirty five percent, और code mixed में forty nine percent.
+Aarav: Forty nine? वो तो आधा गलत है।
+Kabir: नहीं नहीं, वो इतना बुरा नहीं है जितना लगता है। Hindi में CER seventeen percent है, मतलब characters ज़्यादातर सही हैं, बस spelling अलग है। और mixed में बहुत सारे English words Devanagari में लिख देता है, जैसे deploy को डिप्लॉय, तो word match नहीं होता।
+Kabir: मेरे हिसाब से असली meaning loss शायद twenty percent के आस पास है, पर वो मैंने measure नहीं किया है, guess है।
+Aarav: Guess पे decide नहीं करेंगे। वो measure करना पड़ेगा। Memory?
+Kabir: Memory ठीक है। Worker का peak two point one GB है, five GB में से। कोई issue नहीं।
+Kabir: और live lag, मतलब कोई बोलना बंद करे, उसके बाद line आने में, median two point four seconds लगते हैं।
+Rohan: Two point four seconds is fine for the live view. कोई complain नहीं करेगा उस पे।
+Aarav: ठीक है। तो problem क्या है? Numbers तो ठीक लग रहे हैं।
+Kabir: Problem ये है कि hp-4 shared है। उस पे kurama-jobs भी चलता है, और जब OpenClaw के jobs चलते हैं, तो hypervisor steal पच्चीस percent तक चला जाता है।
+Kabir: पिछले हफ़्ते की test call में, live transcript दो सौ seconds पीछे चला गया था। Two hundred seconds. Lines आ रही थीं, पर तीन minute late.
+Priya: और final pass? वो उस दिन कितना लगा?
+Kabir: उस दिन final pass को बारह minute लगे, एक बीस minute की call के लिए। Normally पाँच, छह minute लगते।
+Aarav: Hmm. तो basically हमारा bottleneck CPU है, और hp-4 पे CPU का भरोसा नहीं है।
+Kabir: Exactly.
+Priya: तो options क्या हैं? मैं तीन देख रही हूँ। एक, पूरा voice service एक अलग box पे ले जाओ, जैसे Maritime box. दो, सिर्फ़ final pass को अलग करो, hp-5 पे, एक queue के साथ। और तीन, final pass को ही छोटा कर दो।
+Rohan: तीसरा मतलब वो FINAL_ASR gaps वाला setting? जो Kabir ने पिछले हफ़्ते add किया था?
+Kabir: हाँ, gaps mode में call के बाद सिर्फ़ वो utterances दोबारा transcribe होते हैं जो live pass में miss हो गए या fail हुए। बाकी live lines वैसे ही रहती हैं।
+Aarav: पर फिर final pass का जो accuracy gain है, beam search वाला, वो चला जाएगा ना?
+Kabir: हाँ, वो जाएगा। पर benchmark में gain बहुत कम था, Hindi में तो लगभग zero. Mixed में forty nine से forty five, चार points.
+Priya: चार points भी कुछ होता है, ignore नहीं कर सकते।
+Kabir: हाँ, पर वो noise के अंदर है, लगभग two points का run to run noise है।
+Aarav: Okay, पहले option one की बात करते हैं। Maritime box. Priya, cost कितनी होगी?
+Priya: Maritime का eight vCPU, sixteen GB वाला box, around nine cents per hour है जब awake हो। और वो idle में pause हो जाता है, तो पूरे दिन का charge नहीं लगता।
+Rohan: पर pause होने का मतलब, अगर call शुरू होने वाली है और box paused है, तो Kakashi late join करेगा?
+Priya: नहीं, वो keepalive है ना, जो Aarav ने add किया था। Meeting active हो तो हर sixty seconds में अपना health ping करता है, box awake रहता है।
+Aarav: हाँ, पर पहला wake up, जब box paused से उठता है, उसमें कितना time लगता है?
+Priya: Around eight से दस seconds. Gateway reconnect होता है, फिर ready.
+Rohan: Eight seconds acceptable है, I think. लोग वैसे भी शुरू में hello hello करते हैं।
+Aarav: Haha, true. Okay, option two, hp-5. Priya, ये तुम्हारा idea था।
+Priya: हाँ। तो idea ये है कि live pass hp-4 पे ही रहे, क्योंकि वो light है, और final pass hp-5 पे जाए। hp-5 अभी almost idle है। बीच में एक Redis queue, hp-4 audio upload करे, hp-5 उठाए, transcribe करे, result वापस भेजे।
+Kabir: hp-5 पे कितने cores हैं?
+Priya: Sixteen. और कोई उसे use नहीं करता अभी।
+Rohan: But then audio boxes के बीच move होगा। Encryption, access, वो सब देखना पड़ेगा।
+Priya: Tailscale के अंदर है दोनों, तो network private है। Redis भी वहीं।
+Aarav: Hmm. मुझे hp-5 वाला option अच्छा लग रहा है, क्योंकि free है, और live pass पे कोई असर नहीं।
+Kabir: एक चीज़ बोलूँ? Live pass भी hp-4 पे slow होता है जब steal ज़्यादा हो, वो two hundred seconds वाला lag live का था, final का नहीं।
+Priya (-0.6): हाँ, पर final हटा देंगे तो live को पूरा CPU मिलेगा, जो अभी—
+Kabir: नहीं, steal hypervisor का है, हमारा process नहीं ले रहा। Final हटाने से steal कम नहीं होगा।
+Priya: Hmm, fair point. पर फिर भी, final वाला load तो हटेगा।
+Aarav: Okay, देखो, हम पूरा perfect नहीं कर सकते आज। मेरा proposal है, final pass hp-5 पे move करते हैं, Redis queue के साथ। Live hp-4 पे ही। Decision?
+Rohan: Okay with me.
+Kabir: ठीक है, try करते हैं। मुझे पूरा यक़ीन नहीं है, पर try करते हैं।
+Aarav: तो decision: final pass hp-5 पे, Redis queue के through. Priya, ये तुम build करोगी?
+Priya: हाँ, Redis queue मैं बना दूँगी। Sixteen December तक, Wednesday.
+Aarav: Sixteen December. Okay. और उसके लिए Docker Compose में hp-5 का setup भी चाहिए होगा, एक अलग compose file. Kabir, वो तुम कर दोगे? तुम्हें ASR worker सबसे अच्छा पता है।
+Kabir: नहीं Aarav, ये मैं नहीं ले पाऊँगा, sorry. मेरे पास large-v3 वाला comparison है, और Sneha वाला empty timeout bug भी। Compose file मुझसे इस हफ़्ते नहीं होगा।
+Priya: कोई बात नहीं, compose file मैं Redis के साथ ही कर दूँगी, वो उसी का part है।
+Aarav: Okay, Priya, compose file भी तुम्हारा, Redis के साथ। Kabir, large-v3 वाला comparison कब तक?
+Kabir: Friday तक, eleven December. Turbo vs full large-v3, Hindi और mixed पे, CPU time के साथ।
+Aarav: Good. और Rohan, live lag जो है, वो status page पे दिखना चाहिए। अगर lines late आ रही हैं तो user को पता चले।
+Rohan: हाँ, API में already live dot lagSec है, GET meetings वाले response में। मैं उसको live view में दिखा दूँगा, एक छोटा badge, जैसे lines are thirty seconds behind.
+Aarav: कब तक?
+Rohan: Thursday. Ten December. वो छोटा काम है।
+Aarav: Thursday, ten December, done.
+Sneha: Hi, sorry, मैं late हूँ, customer call लंबी चल गई। क्या miss किया मैंने?
+Aarav: Hi Sneha. Quick summary: Kabir ने numbers दिखाए, turbo ठीक है पर hp-4 पे steal की problem है। हमने decide किया कि final pass hp-5 पे जाएगा, Redis queue के साथ, Priya बना रही है sixteen तक।
+Sneha: Okay. Hmm. hp-5? ठीक है, मैं बाद में बोलती हूँ, पहले बाकी चलने दो।
+Aarav: ठीक है। Next topic, vocabulary. Kabir, prompt leakage वाला issue?
+Kabir: हाँ, तो vocabulary file है, config slash vocabulary dot txt, उसमें team के names हैं, OpenClaw, Kurama, Kakashi, T3 Code, Claude Code, Codex, Maritime, वो सब। ये Whisper को hotwords और prompt की तरह जाते हैं।
+Kabir: Problem ये है कि जब कोई utterance unclear शुरू होता है, तो Whisper prompt की शुरुआत copy कर देता है line में। जैसे "आज हम Kurama bot" बिना किसी के बोले transcript में आ जाता है।
+Rohan: Haha, ghost text.
+Kabir: हाँ, ghost text. Code में strip leak function है, वो ज़्यादातर हटा देता है, पर सब नहीं।
+Priya: Vocabulary में Vidyut Learning भी डालना चाहिए, और Meera, customer का नाम, क्योंकि pilot में वो सब आएँगे।
+Aarav: हाँ, डाल दो। पर ध्यान रखो, hotwords की limit three hundred characters है, important names पहले।
+Kabir: हाँ, तीन सौ characters के बाद cut हो जाता है। Vidyut ऊपर डालूँगा।
+Aarav: Kabir, vocabulary update भी तुम्हारा, आज ही, quick है।
+Kabir: हाँ, वो आज कर दूँगा, पाँच minute का काम है।
+Aarav: अब audio quality. Rohan, तुम Discord का bitrate देख रहे थे?
+Rohan: Yeah. Discord default में sixty four kbps पे Opus भेजता है, forty eight kilohertz, stereo. Bot उसको decode करके sixteen kilohertz mono में convert करता है, Whisper के लिए।
+Rohan: Server boost हो तो bitrate ninety six या one twenty eight तक जा सकता है, पर हमारा server boosted नहीं है, तो sixty four ही।
+Kabir: Sixty four kbps पे speech के लिए ठीक है। Opus वैसे भी speech के लिए बना है। मुझे नहीं लगता उसका WER पे बड़ा असर है।
+Priya: पर noise suppression? Discord का Krisp वाला, वो on रहता है default में?
+Rohan: हाँ, Krisp default on है desktop app में। तो keyboard noise वगैरह काफ़ी कम आता है। Browser में नहीं होता।
+Aarav: Okay, तो bitrate पे कुछ नहीं करना। Segmenter का क्या, Kabir? Utterances कैसे कट रहे हैं?
+Kabir: Segmenter में silence threshold eight hundred milliseconds है। मतलब कोई eight hundred milliseconds चुप रहे तो utterance खत्म। और twenty seconds के बाद, अगर three hundred milliseconds का pause मिले, तो वहाँ cut. Hard limit twenty eight seconds.
+Kabir: Final pass में utterances को जोड़ के twenty four seconds के chunks बनते हैं, ताकि Whisper को पूरे sentences मिलें।
+Priya: Eight hundred milliseconds थोड़ा कम नहीं है? Hindi में लोग बीच में रुकते हैं, सोचते हैं, umm, aaa करते हैं।
+Kabir: हाँ, पर ज़्यादा रखेंगे तो live lines late आएँगी। अभी के लिए eight hundred ठीक है। बदलना हो तो data से बदलेंगे, guess से नहीं।
+Aarav: Agreed, segmenter अभी नहीं छेड़ते। अब cost. Notes call का cost कितना है per meeting?
+Priya: Sonnet five point five, medium effort, एक घंटे की call के लिए around twelve cents. Thirty minute की call के लिए छह, सात cents.
+Rohan: और live doc on करें तो?
+Priya: Live doc on करें तो scribe और editor के calls भी लगते हैं, तो एक घंटे में लगभग sixty cents तक जा सकता है। इसीलिए default में live doc off है।
+Aarav: हाँ, off ही रहेगा, सिर्फ़ notes. Forty seats के pilot में, अगर रोज़ twenty calls, तो twenty गुणा twelve cents, roughly two dollars forty cents एक दिन। Fine है।
+Sneha: पर उसमें machine का cost नहीं है।
+Aarav: हाँ, machine अलग। Okay, एक और चीज़, code review. Pull requests पे हम Codex review use कर रहे हैं, और कुछ लोग Claude Code से. कोई problem?
+Rohan: Codex review अच्छा है, पर कभी कभी बहुत ज़्यादा comments करता है, छोटी छोटी चीज़ों पे। मतलब, noise ज़्यादा है।
+Priya: मुझे T3 Code वाला setup पसंद है, उसमें दोनों से review ले सकते हैं, फिर हम decide करते हैं।
+Aarav: ठीक है, उस पे अलग से बात करेंगे, वो आज का topic नहीं है। Sneha, अब तुम बोलो, hp-5 के बारे में क्या कहना था?
+Sneha: हाँ, तो, मैं अभी Vidyut Learning की call से आ रही हूँ। उनकी एक hard requirement है, data India में होना चाहिए, Mumbai region में। और audio seven days में delete होना चाहिए।
+Sneha: hp-5 कहाँ है? मुझे लगता है वो Frankfurt में है, Europe में। तो अगर final pass hp-5 पे चलेगा, तो customer का audio Europe जाएगा। वो pilot के लिए नहीं चलेगा।
+Priya: Oh. हाँ, hp-5 Frankfurt में ही है। मैंने ये सोचा ही नहीं था।
+Sneha: और दूसरी बात, hp-5 January में decommission होने वाला है ना? Aarav, तुमने ही बोला था last month.
+Aarav: हाँ, January end में hp-5 बंद होगा, contract खत्म हो रहा है। तो उस पे नया काम डालना वैसे भी sense नहीं करता।
+Kabir: और एक data point, मैंने कल रात gaps mode चलाया था, तीन recorded calls पे। Live और final transcript में सिर्फ़ four percent words अलग थे। मतलब final pass से बहुत कुछ नहीं मिल रहा।
+Priya: Four percent? Okay, तो फिर final pass को अलग box पे ले जाने का फ़ायदा भी कम है।
+Rohan: So, hp-5 वाला plan drop?
+Aarav: हाँ, मुझे लगता है हमें decision बदलना पड़ेगा। Final pass hp-5 पे नहीं जाएगा, Redis queue नहीं बनेगी।
+Aarav: नया decision: FINAL_ASR gaps mode पे switch करते हैं, ताकि call के बाद सिर्फ़ missed utterances transcribe हों। और पूरा voice service, live और final दोनों, एक dedicated Maritime box पे जाएगा, Mumbai region में, eight vCPU.
+Sneha: Mumbai region, हाँ, वो customer requirement भी cover कर देगा।
+Priya: तो मेरा Redis वाला काम cancel. Sixteen December वाला।
+Aarav: हाँ, Redis cancel, compose file भी hp-5 के लिए नहीं चाहिए। उसकी जगह, Priya, voice service को Maritime box पे move करना, तुम कर सकती हो?
+Priya: हाँ, वो मैं कर लूँगी। Eighteen December तक, Friday. Release twenty two को है, तो उससे पहले box ready होना चाहिए।
+Aarav: Eighteen December, Priya, Maritime migration. Kabir, gaps mode को default बनाना और तीन calls पे दोबारा verify करना?
+Kabir: हाँ, वो मैं Wednesday तक, sixteen December. और large-v3 वाला comparison Friday, eleven को, वो वैसे ही रहेगा।
+Sneha: और मैं security checklist में Mumbai region और seven days retention लिख दूँगी, Friday तक, वो already मेरे पास है।
+Aarav: Good. Rohan, तुम्हारा lag badge Thursday को, वो same है।
+Rohan: Yes, Thursday.
+Aarav: Okay, recap करता हूँ, क्योंकि आज decision बदला है।
+Aarav: पहले हमने decide किया था कि final pass hp-5 पे Redis queue के साथ। वो cancel है, क्योंकि hp-5 Frankfurt में है, customer data India में चाहिए, और hp-5 January में बंद होगा।
+Aarav: Final decision: FINAL_ASR gaps mode, और पूरा voice service एक dedicated Maritime box पे, Mumbai region, eight vCPU. Model अभी turbo ही रहेगा, जब तक Kabir का large-v3 comparison नहीं आता।
+Aarav: Owners: Priya, Maritime migration, eighteen December. Kabir, gaps default और verification, sixteen December, large-v3 comparison eleven December, vocabulary update आज। Rohan, lag badge, ten December. Sneha, security checklist, eleven December. Compose file वाला काम Kabir ने मना किया था, अब वो ज़रूरी भी नहीं।
+Priya: Sounds right.
+Kabir: हाँ।
+Sneha: Perfect.
+Aarav: अच्छा, thanks everyone. Kakashi, तुम भी notes बना देना। Bye.

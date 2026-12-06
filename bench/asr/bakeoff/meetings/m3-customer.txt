@@ -1,0 +1,52 @@
+# Fabricated call 3: customer call in Indian English, 3 people, one Hindi aside between the two
+# KnowIdea people. Same format as m1-standup.txt.
+title: Vidyut Learning pilot call
+date: 2026-12-08
+person: Aarav | en-IN-PrabhatNeural | rate=+0% | pitch=-6Hz | gain=-2 | noise=room
+person: Sneha | en-IN-NeerjaNeural | rate=+4% | pitch=+0Hz | gain=-8 | noise=none
+person: Meera | en-IN-NeerjaExpressiveNeural | rate=-6% | pitch=-10Hz | gain=-4 | noise=keyboard
+---
+Aarav: Hi Meera, good afternoon. Can you hear us okay? This is Aarav, and I have Sneha with me, she handles quality and security on our side.
+Meera: Yes, yes, I can hear you. Hi Aarav, hi Sneha. Sorry, I was two minutes late, my previous meeting ran over.
+Sneha: No problem at all. Hi Meera.
+Aarav: So, umm, thanks for making time. The idea today is to understand what Vidyut Learning needs for the pilot, and then we will send you a proper proposal.
+Meera: Sure. So, basically, just to give you context, we have around forty trainers who take teacher training sessions on Discord. Every day there are maybe fifteen to twenty sessions, each about one hour, sometimes two hours.
+Meera: And the problem is, nobody writes notes. The trainers are busy teaching, and afterwards the coordinators have to ask them, what did you cover, who has which follow-up. It is a mess, honestly.
+Aarav: Right. That is exactly what Kakashi does. It joins the Discord call, transcribes each speaker, and after the call it writes the notes, the decisions and the action items with owners.
+Meera: And the sessions are in Hindi and English mixed, mostly. Some trainers are from Chennai, so there is also some Tamil. Does it handle Tamil?
+Aarav: Umm, Tamil, honestly, no. Right now we support Hindi and English, and mixed Hindi English. Tamil we cannot commit for the pilot.
+Meera: Okay. That is fine for the pilot, I think. Most of the Tamil trainers speak English in the sessions anyway.
+Meera: The second thing is security. Our IT team will ask a lot of questions. Where is the data stored, how long do you keep the audio, who can see the transcripts.
+Sneha: Sure. So right now we keep the audio for thirty days, but we have decided to bring that down to seven days. After seven days the audio is deleted, only the notes and the transcript stay.
+Meera: Seven days is good. And the location? We need the data in India. That is a hard requirement from our board.
+Sneha: Yes, we can host the pilot in the Mumbai region. I will put that in the security checklist.
+Meera: Perfect. And can you send that checklist before the IT review? Our IT review is on the fifteenth.
+Sneha: Yes, I will send you the security checklist by Friday, the eleventh of December. That gives your team a few days before the fifteenth.
+Meera: Great. One more thing from IT, they want single sign on. We use Google Workspace for everything. Some of the regional centres use Microsoft, but the main thing is Google.
+Aarav: Okay, umm, give me one second, Meera.
+Aarav: Sneha, एक second, SSO का actual status क्या है? हम January तक दे पाएँगे?
+Sneha: Google वाला हो जाएगा, उसका आधा काम हो चुका है। Microsoft नहीं होगा pilot तक, उसके लिए commit मत करना।
+Aarav: ठीक है, सिर्फ़ Google बोलता हूँ।
+Aarav: Sorry about that, Meera. So, we can do Google Workspace sign on in time for the pilot. Microsoft will come later, not in the pilot.
+Meera: Understood. That should be okay, the regional centres can wait.
+Meera: Now, the timeline. We were thinking the pilot starts on the fifth of January, and runs for six weeks. Is that possible from your side?
+Aarav: Fifth of January works. Six weeks, forty seats, that is fine. We are releasing version two on the twenty second of December, so the pilot will be on the new version.
+Meera: Good. And pricing, Aarav, you had mentioned some number last time?
+Aarav: Yes, I had given a rough estimate, around twelve hundred rupees per seat per month. But please treat that as an estimate, not an offer. The proposal will have the final number.
+Meera: Okay. Twelve hundred is within our range, I will say that much. When can I expect the proposal?
+Aarav: I will send the pilot proposal with the final pricing by Wednesday, the ninth.
+Meera: Wednesday, perfect. Our finance team meets on Thursday, so that timing actually helps.
+Sneha: Meera, one thing we will need from your side. For the pilot, we need the list of trainers who will use it, with their Discord user IDs, so Kakashi can put the right names on the notes.
+Meera: Sure, I can get that. Forty names with Discord IDs. I will send it by Monday, the fourteenth.
+Aarav: That works. And who from your IT team should Sneha talk to about the SSO setup?
+Meera: That would be Arjun Mehta, he is our IT lead. I will connect you both on email today.
+Sneha: Great, thanks. I will set up a call with Arjun this week, maybe Thursday.
+Meera: Also, uptime. Our sessions are fixed, so if the bot fails to join, the notes are lost. What uptime do you give?
+Aarav: For the pilot, we are not giving a formal SLA. We are targeting ninety nine point five percent, and if the bot misses a session, we will tell you the same day.
+Meera: Hmm, okay. For a pilot that is acceptable. For the full contract we will need an SLA in writing.
+Aarav: Absolutely, for the full contract we will put it in writing.
+Meera: Alright. I think that covers it from my side. So to recap, you send the security checklist by Friday, the proposal by Wednesday, and I send the trainer list by the fourteenth.
+Aarav: Exactly. And the pilot starts on the fifth of January, forty seats, Google sign on, data in Mumbai, audio deleted after seven days.
+Meera: Perfect. Thank you both, this was very helpful.
+Sneha: Thank you, Meera. Talk soon.
+Aarav: Thanks Meera, bye bye.
