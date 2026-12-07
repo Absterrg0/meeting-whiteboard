@@ -407,6 +407,7 @@ def run_day(a) -> None:
                 b = {m: {"rpd": 2000.0, "asd": 28800.0} for m in chain}
                 local = 0
                 at: Dict[float, int] = {}
+                served: Dict[str, int] = {}
                 for day in range(7):
                     for minute in range(24 * 60):
                         for m in chain:
@@ -422,6 +423,8 @@ def run_day(a) -> None:
                             if b[m]["rpd"] - r >= 40 and b[m]["asd"] - s >= 576:
                                 b[m]["rpd"] -= r
                                 b[m]["asd"] -= s
+                                if day >= 2:
+                                    served[m] = served.get(m, 0) + 1
                                 break
                         else:
                             if day >= 2:
@@ -429,7 +432,7 @@ def run_day(a) -> None:
                         if day >= 2:
                             at[f] = at.get(f, 0) + 1
                 tot = sum(at.values())
-                print(json.dumps({"chain": "+".join(chain), "clips": "fixed" if fixed else "adaptive", "call_hours_per_day": hours, "local_min_per_day": round(local / 5, 1), "share_by_stretch": {str(k): round(v / tot, 2) for k, v in sorted(at.items())}}), flush=True)
+                print(json.dumps({"chain": "+".join(chain), "clips": "fixed" if fixed else "adaptive", "call_hours_per_day": hours, "local_min_per_day": round(local / 5, 1), "share_by_stretch": {str(k): round(v / tot, 2) for k, v in sorted(at.items())}, "share_by_model": {k: round(v / tot, 2) for k, v in served.items()}}), flush=True)
                 if local / 5 > 30:
                     break
 
