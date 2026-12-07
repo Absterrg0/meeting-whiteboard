@@ -147,7 +147,11 @@ has a usage log.
    speech re-sent per call-hour, and duplicate lines in the transcript and the notes. Lines now carry
    every utterance they cover (`audioRefs`), and a clip that came back empty counts as heard.
    Verified end to end: the m1 replay on Groq re-sent nothing.
-3. **Scribe turns per call-minute** (only meetings with the live doc). Today about 11 lines and 9 to
+3. **Scribe turns per call-minute.** Now measured with paid replays: see `LIVEDOC-COST.md`. The
+   scribe costs $0.0066 to $0.0070 a turn, so the estimate below was right on the cost of a turn,
+   and a larger `LIVE_BATCH_SECONDS` saves little on packed clips (4% fewer turns). The original
+   estimate follows.
+   **Scribe turns per call-minute** (only meetings with the live doc). Today about 11 lines and 9 to
    11 scribe turns a minute, three to four times the eval transcripts' rate, an estimated $2.7 to
    $4.1 per call-hour (Sonnet 5.5, about $0.006 a turn). Clips alone cut that to about 7.7 turns a
    minute with per-speaker clips, about $1.9 to $2.9. Packed clips give one line per speaker per
@@ -157,9 +161,10 @@ has a usage log.
 4. **Scribe thinking and output tokens** (live doc). `FAST_THINKING` is off; output and thinking are
    a third to a half of a turn's cost. Turning it on, or a Haiku scribe, could save 15 to 30% or
    more of scribe cost, but needs a paid eval run first.
-5. **Sonnet 5.5 cache reads are booked at half price** (`src/agent/llm.ts:107`: $0.10 per million;
-   the list price is $0.20). The scribe's recorded cost, and the README's per-meeting figures, read
-   about 25% low. Accounting only; not changed here.
+5. **Sonnet 5.5 cache reads** (corrected 7 December 2026). This item said the code books them at
+   half the list price. It does not: the pricing page lists Sonnet 5.5 cache hits at $0.10 per
+   million (0.05 times the input price, as for Opus 5.5), which is what `src/agent/llm.ts` has.
+   The recorded costs were right.
 6. **The end of a live-doc call does the work twice.** With `gaps`, the final correction re-reads a
    transcript identical to the live one (one Sonnet pass of about 31k tokens, $0.08 to $0.10 per
    call, and two Haiku editor runs), and the notes wait 20 to 60 s for it. Skip it when nothing was
@@ -233,7 +238,7 @@ after the call).
 5. **One real call first.** These calls are synthetic TTS. A real call, and one paid notes check on
    a packed-clip transcript (about $0.05 per call, not run here because it costs money), would
    confirm what the transcript grades suggest.
-6. **The Sonnet cache-read price** in `src/agent/llm.ts` (item 5 above).
+6. **The Sonnet cache-read price**: no change needed; the code matches the list price (item 5).
 7. **The audio limits' accounting.** Only the request bucket was observed in headers; if Groq's
    audio limits reset at a fixed hour instead of refilling, the ledger corrects itself from the
    first 429, but the day could hold fewer hours than simulated.

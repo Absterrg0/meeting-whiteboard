@@ -102,6 +102,8 @@ export function emptyUsage(): Usage {
 /**
  * $ per million tokens: [uncached input, output, cache read, cache write].
  * Anthropic list prices; OpenAI entries are list prices where known. Unknown models are flagged.
+ * Sonnet 5.5 and Opus 5.5 cache reads are 0.05 times the input price ($0.10 and $0.20), not the usual
+ * 0.1 times (checked against the pricing page on 7 December 2026).
  */
 const PRICES: Record<string, [number, number, number, number]> = {
   "anthropic/claude-sonnet-5-5": [2, 10, 0.1, 2.5],

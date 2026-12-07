@@ -31,3 +31,21 @@ Cap: 2.00 USD. Costs are the service's own usage accounting (usage.json, list pr
 | 25 | notes m2-planning | groq-turbo-en-vocab-clip10 | 0.0414 | 1.1148 |
 | 26 | notes m3-customer | groq-turbo-en-vocab-clip10 | 0.0294 | 1.1442 |
 | 27 | notes m4-technical | groq-turbo-en-vocab-clip10 | 0.0742 | 1.2184 |
+
+# Live-doc cost test: Anthropic spend (7 December 2026)
+
+Cap: 1.50 USD for the whole test, retries included. Every cost is computed from the token counts
+in the API responses (input, output, cache read, cache write) at list prices: Sonnet 5.5 $2 / $10
+/ $0.10 / $2.50 per million, Haiku 5.5 $0.10 / $0.50 / $0.01 / $0.125 (prompts up to 100k
+tokens), as listed on the pricing page on 7 December 2026. Per-call logs:
+`~/bake/livedoc/runs/<run>/calls.jsonl`. Each replay ran with a hard stop at its budget.
+
+| # | Run | Estimate before | Budget stop | Calls | Cost USD | Running total |
+|---|---|---|---|---|---|---|
+| 1 | Config 1 (Groq packed clips, LIVE_BATCH_SECONDS=5), m1-standup | 0.20 | 0.25 | 48 | 0.2238 | 0.2238 |
+| 2 | Config 1, m2-planning | 0.46 | 0.50 | 79 | 0.4099 | 0.6337 |
+| 3 | Config 2 (Groq packed clips, LIVE_BATCH_SECONDS=0.6), m1-standup | 0.26 | 0.30 | 51 | 0.2101 | 0.8438 |
+| 4 | Config 2, m2-planning | 0.43 | 0.52 | 81 | 0.4227 | 1.2665 |
+| 5 | Notes call (`notes.ts --no-retry`), m4-technical, Groq packed-clip transcript | 0.075 | one attempt | 1 | 0.0690 | 1.3355 |
+
+Total spent on this test: **1.3355 USD** of the 1.50 cap (four replays 1.2665, one notes call 0.0690). No call failed and no usage-limit or billing error occurred. Configuration 3 (today's local lines) was not replayed: after the four replays, 0.23 USD was left, less than one replay of m1 with it would cost (about 0.30).

@@ -1,0 +1,166 @@
+{
+ "1. Groq packed clips, LIVE_BATCH_SECONDS=5": {
+  "calls": [
+   "m1-standup",
+   "m2-planning"
+  ],
+  "call_min": 15.2,
+  "scribe_turns": 76,
+  "scribe_api_calls": 76,
+  "turns_per_min": 5.01,
+  "lines_per_turn": 1.37,
+  "cost_per_turn": 0.00698,
+  "per_hour": {
+   "scribe": 2.1,
+   "editor": 0.129,
+   "consolidation": 0.0
+  },
+  "editor_runs_per_min": 2.84,
+  "end_of_call": {
+   "usd_per_call": 0.0352,
+   "final_correction_usd": 0.0669,
+   "final_correction_calls": 4,
+   "final_correction_uncached_in_per_call_min": 848.0,
+   "editor_usd": 0.0035,
+   "scribe_usd": 0
+  },
+  "total_usd": 0.6337,
+  "scribe_tokens_per_turn": {
+   "input": 4,
+   "cacheRead": 16910,
+   "cacheWrite": 714,
+   "output": 350
+  },
+  "scribe_usd_per_turn_by_part": {
+   "cache_read": 0.00169,
+   "cache_write": 0.00178,
+   "input": 8e-06,
+   "output": 0.0035
+  },
+  "cache_read_share": {
+   "mean": 0.946,
+   "min": 0.0,
+   "token_weighted": 0.959
+  },
+  "restarts": [
+   {
+    "call": "m2-planning",
+    "cacheRead": 7206,
+    "cacheWrite": 4182,
+    "usd": 0.0142
+   }
+  ],
+  "cold_first_turns": [
+   {
+    "call": "m1-standup",
+    "cacheWrite": 7471,
+    "usd": 0.0187
+   }
+  ],
+  "doc_lag": {
+   "p50": 7.45,
+   "p90": 9.24
+  },
+  "speech_end_to_doc": {
+   "p50": 10.14,
+   "p90": 18.05
+  },
+  "agent_errors": 0,
+  "checks": "20/21",
+  "facts": "38/43",
+  "facts_doc": "40/43",
+  "failed": {
+   "m1-standup": [
+    "act-memory"
+   ],
+   "m2-planning": []
+  },
+  "m1_m4_dry_turns": 266,
+  "m1_m4_turns_per_min": 5.18,
+  "projected_scribe_per_hour_m1_m4": 2.169
+ },
+ "2. Groq packed clips, LIVE_BATCH_SECONDS=0.6": {
+  "calls": [
+   "m1-standup",
+   "m2-planning"
+  ],
+  "call_min": 15.2,
+  "scribe_turns": 79,
+  "scribe_api_calls": 80,
+  "turns_per_min": 5.21,
+  "lines_per_turn": 1.32,
+  "cost_per_turn": 0.00662,
+  "per_hour": {
+   "scribe": 2.07,
+   "editor": 0.133,
+   "consolidation": 0.0
+  },
+  "editor_runs_per_min": 2.9,
+  "end_of_call": {
+   "usd_per_call": 0.038,
+   "final_correction_usd": 0.0719,
+   "final_correction_calls": 4,
+   "final_correction_uncached_in_per_call_min": 895.0,
+   "editor_usd": 0.0041,
+   "scribe_usd": 0
+  },
+  "total_usd": 0.6328,
+  "scribe_tokens_per_turn": {
+   "input": 4,
+   "cacheRead": 16776,
+   "cacheWrite": 584,
+   "output": 339
+  },
+  "scribe_usd_per_turn_by_part": {
+   "cache_read": 0.00168,
+   "cache_write": 0.00146,
+   "input": 8e-06,
+   "output": 0.00339
+  },
+  "cache_read_share": {
+   "mean": 0.961,
+   "min": 0.618,
+   "token_weighted": 0.966
+  },
+  "restarts": [
+   {
+    "call": "m2-planning",
+    "cacheRead": 7206,
+    "cacheWrite": 4456,
+    "usd": 0.0149
+   }
+  ],
+  "cold_first_turns": [],
+  "doc_lag": {
+   "p50": 2.84,
+   "p90": 4.95
+  },
+  "speech_end_to_doc": {
+   "p50": 5.47,
+   "p90": 13.57
+  },
+  "agent_errors": 1,
+  "checks": "21/21",
+  "facts": "38/43",
+  "facts_doc": "40/43",
+  "failed": {
+   "m1-standup": [],
+   "m2-planning": []
+  },
+  "m1_m4_dry_turns": 276,
+  "m1_m4_turns_per_min": 5.37,
+  "projected_scribe_per_hour_m1_m4": 2.133
+ },
+ "3. Local per-utterance lines, 0.6 (today; estimate)": {
+  "m1_m4_dry_turns": 582,
+  "m1_m4_turns_per_min": 11.35,
+  "projected_scribe_per_hour_m1_m4": 4.508,
+  "estimate_from": "config 2's measured cost per turn, editor and end-of-call"
+ },
+ "Local per-utterance lines, 5 (estimate)": {
+  "m1_m4_dry_turns": 332,
+  "m1_m4_turns_per_min": 6.47,
+  "projected_scribe_per_hour_m1_m4": 2.57,
+  "estimate_from": "config 2's measured cost per turn, editor and end-of-call"
+ }
+}

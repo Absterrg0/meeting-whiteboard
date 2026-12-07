@@ -57,13 +57,25 @@ async function main() {
     };
   } else {
     const agent = agentSetup(process.env, (msg) => console.log(`warn  ${msg}`));
-    if (!agent.summarize) throw new Error("no notes call: SUMMARY_MODEL has no API key, or is off");
-    const real = agent.summarize;
+    if (!agent.summarize || !agent.summarizer) throw new Error("no notes call: SUMMARY_MODEL has no API key, or is off");
+    // --no-retry: one attempt with the main model, no retries and no fallback model, and a
+    // usage-limit or billing error stops the process at once (for capped paid tests).
+    const once = args.includes("--no-retry");
+    const summarizer = agent.summarizer;
+    const real: Summarize = once ? (input) => summarizer.run(input) : agent.summarize;
     summarize = async (input) => {
       try {
         return await real(input);
       } catch (e) {
-        if (LIMIT.test(String((e as Error)?.message ?? e))) limitHit = true;
+        const msg = String((e as Error)?.message ?? e);
+        if (LIMIT.test(msg) || (once && /usage limit|billing|credit balance/i.test(msg))) {
+          limitHit = true;
+          if (once) {
+            writeFileSync(join(out, "USAGE_LIMIT"), `${msg.slice(0, 300)}\n`);
+            console.log("USAGE LIMIT OR BILLING ERROR: stop all paid calls");
+            process.exit(3);
+          }
+        }
         throw e;
       }
     };
