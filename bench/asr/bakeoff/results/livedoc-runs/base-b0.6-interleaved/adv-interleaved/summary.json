@@ -1,0 +1,731 @@
+{
+ "call": "adv-interleaved",
+ "batchSeconds": 0.6,
+ "env": {
+  "LIVE_BATCH_SECONDS": "0.6"
+ },
+ "callSec": 1803.5,
+ "lines": 77,
+ "scribeTurns": 77,
+ "turnsPerMin": 2.56,
+ "meanLinesPerTurn": 1,
+ "meanTurnSec": 2.12,
+ "docLag": {
+  "p50": 2.89,
+  "p90": 3.78,
+  "max": 4.72
+ },
+ "maxUpdateGapSec": 4.7,
+ "endAt": 1804.5,
+ "liveEnd": 1805.2,
+ "endPhaseSec": 7.2,
+ "correctionSec": 12.1,
+ "toFinishedDocSec": 21,
+ "finalCorrection": "ran",
+ "speechEndToDoc": {
+  "p50": 5.89,
+  "p90": 6.78
+ },
+ "docLagSamples": [
+  3.03,
+  3.58,
+  2.93,
+  2.97,
+  2.69,
+  3.13,
+  4.37,
+  3.27,
+  3.31,
+  3.71,
+  3.65,
+  3.19,
+  4.15,
+  2.99,
+  2.85,
+  2.52,
+  2.82,
+  3.94,
+  2.95,
+  2.32,
+  3.19,
+  2.81,
+  2.6,
+  2.82,
+  2.97,
+  4.03,
+  2.71,
+  3.62,
+  3.07,
+  3.39,
+  2.89,
+  2.88,
+  1.56,
+  3.28,
+  3.02,
+  3.06,
+  3.9,
+  3.19,
+  2.06,
+  3.78,
+  4.72,
+  1.19,
+  3.32,
+  3.27,
+  1.46,
+  2.87,
+  1.33,
+  1.21,
+  1.64,
+  1.2,
+  1.26,
+  2.81,
+  1.3,
+  3.39,
+  3.64,
+  2.63,
+  2.92,
+  2.62,
+  2.78,
+  3.27,
+  1.78,
+  2.07,
+  1.22,
+  1.24,
+  1.48,
+  2.98,
+  2.68,
+  1.19,
+  3.19,
+  1.71,
+  3.33,
+  2.77,
+  1.66,
+  3.8,
+  1.17,
+  1.53,
+  0.69
+ ],
+ "speechLagSamples": [
+  6.03,
+  6.58,
+  5.93,
+  5.97,
+  5.69,
+  6.13,
+  7.37,
+  6.27,
+  6.31,
+  6.71,
+  6.65,
+  6.19,
+  7.15,
+  5.99,
+  5.85,
+  5.52,
+  5.82,
+  6.94,
+  5.95,
+  5.32,
+  6.19,
+  5.81,
+  5.6,
+  5.82,
+  5.97,
+  7.03,
+  5.71,
+  6.62,
+  6.07,
+  6.39,
+  5.89,
+  5.88,
+  4.56,
+  6.28,
+  6.02,
+  6.06,
+  6.9,
+  6.19,
+  5.06,
+  6.78,
+  7.72,
+  4.19,
+  6.32,
+  6.27,
+  4.46,
+  5.87,
+  4.33,
+  4.21,
+  4.64,
+  4.2,
+  4.26,
+  5.81,
+  4.3,
+  6.39,
+  6.64,
+  5.63,
+  5.92,
+  5.62,
+  5.78,
+  6.27,
+  4.78,
+  5.07,
+  4.22,
+  4.24,
+  4.48,
+  5.98,
+  5.68,
+  4.19,
+  6.19,
+  4.71,
+  6.33,
+  5.77,
+  4.66,
+  6.8,
+  4.17,
+  4.53,
+  3.69
+ ],
+ "agentErrors": [],
+ "wallSec": 465,
+ "costUsd": 0.55163,
+ "turns": [
+  {
+   "start": 13.98,
+   "sec": 2.43216858,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 13.38
+  },
+  {
+   "start": 37.980000000000004,
+   "sec": 2.9790726230000004,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 37.38
+  },
+  {
+   "start": 59.980000000000004,
+   "sec": 2.3259984439999997,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 59.38
+  },
+  {
+   "start": 80.28999999999999,
+   "sec": 2.3675359690000004,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 79.69
+  },
+  {
+   "start": 100.97999999999999,
+   "sec": 2.0896724810000014,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 100.38
+  },
+  {
+   "start": 120.44999999999999,
+   "sec": 2.5303706700000004,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 119.85
+  },
+  {
+   "start": 136.68,
+   "sec": 3.768546431999999,
+   "lines": 1,
+   "changes": 3,
+   "firstArrive": 136.08
+  },
+  {
+   "start": 159.6,
+   "sec": 2.673566067,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 159
+  },
+  {
+   "start": 175.45,
+   "sec": 2.7086568289999997,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 174.85
+  },
+  {
+   "start": 189.82999999999998,
+   "sec": 3.1084716489999993,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 189.23
+  },
+  {
+   "start": 212.6,
+   "sec": 3.0488031220000047,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 212
+  },
+  {
+   "start": 232.51999999999998,
+   "sec": 2.5920005050000037,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 231.92
+  },
+  {
+   "start": 239.6,
+   "sec": 3.5540819809999955,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 239
+  },
+  {
+   "start": 262.29,
+   "sec": 2.393971583999999,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 261.69
+  },
+  {
+   "start": 280.52000000000004,
+   "sec": 2.2459021180000125,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 279.92
+  },
+  {
+   "start": 286.68,
+   "sec": 1.9154514990000024,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 286.08
+  },
+  {
+   "start": 305.06,
+   "sec": 2.218448154999991,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 304.46
+  },
+  {
+   "start": 314.6,
+   "sec": 3.3437226999999985,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 314
+  },
+  {
+   "start": 330.75,
+   "sec": 2.354657305000001,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 330.15
+  },
+  {
+   "start": 350.45000000000005,
+   "sec": 1.7195505090000078,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 349.85
+  },
+  {
+   "start": 371.29,
+   "sec": 2.58661258500001,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 370.69
+  },
+  {
+   "start": 384.29,
+   "sec": 2.2075293229999953,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 383.69
+  },
+  {
+   "start": 399.29,
+   "sec": 2.002084415999998,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 398.69
+  },
+  {
+   "start": 419.91,
+   "sec": 2.218838121000008,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 419.31
+  },
+  {
+   "start": 426.68,
+   "sec": 2.365913800999988,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 426.08
+  },
+  {
+   "start": 443.06,
+   "sec": 3.4270045070000053,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 442.46
+  },
+  {
+   "start": 458.52000000000004,
+   "sec": 2.110209667999996,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 457.92
+  },
+  {
+   "start": 467.83000000000004,
+   "sec": 3.024668085000012,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 467.23
+  },
+  {
+   "start": 480.45000000000005,
+   "sec": 2.4660628839999843,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 479.85
+  },
+  {
+   "start": 501.06,
+   "sec": 2.7876546570000063,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 500.46
+  },
+  {
+   "start": 510.22,
+   "sec": 2.285167155000003,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 509.62
+  },
+  {
+   "start": 527.0600000000001,
+   "sec": 2.280193883,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 526.46
+  },
+  {
+   "start": 542.6800000000001,
+   "sec": 0.9605162399999972,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 542.08
+  },
+  {
+   "start": 551.37,
+   "sec": 2.681938344999973,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 550.77
+  },
+  {
+   "start": 570.14,
+   "sec": 2.421410280000011,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 569.54
+  },
+  {
+   "start": 580.6800000000001,
+   "sec": 2.458507485000009,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 580.08
+  },
+  {
+   "start": 598.22,
+   "sec": 3.2956187229999925,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 597.62
+  },
+  {
+   "start": 623.37,
+   "sec": 2.588569018000009,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 622.77
+  },
+  {
+   "start": 633.6800000000001,
+   "sec": 1.4569380160000291,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 633.08
+  },
+  {
+   "start": 650.98,
+   "sec": 3.1777453680000036,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 650.38
+  },
+  {
+   "start": 668.37,
+   "sec": 4.124604835000006,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 667.77
+  },
+  {
+   "start": 687.52,
+   "sec": 0.5856427029999904,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 686.92
+  },
+  {
+   "start": 693.45,
+   "sec": 2.716476154000033,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 692.85
+  },
+  {
+   "start": 706.6800000000001,
+   "sec": 2.6738083580000094,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 706.08
+  },
+  {
+   "start": 723.91,
+   "sec": 0.8618619109999854,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 723.31
+  },
+  {
+   "start": 730.45,
+   "sec": 2.2671365070000173,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 729.85
+  },
+  {
+   "start": 744.45,
+   "sec": 0.7259736120000015,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 743.85
+  },
+  {
+   "start": 762.0600000000001,
+   "sec": 0.61374863799999,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 761.46
+  },
+  {
+   "start": 767.2900000000001,
+   "sec": 1.0360923220000113,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 766.69
+  },
+  {
+   "start": 781.1,
+   "sec": 0.6006690200000303,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 780.5
+  },
+  {
+   "start": 796.1,
+   "sec": 0.6551559750000014,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 795.5
+  },
+  {
+   "start": 804.0600000000001,
+   "sec": 2.205690153000003,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 803.46
+  },
+  {
+   "start": 814.91,
+   "sec": 0.6997406010000268,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 814.31
+  },
+  {
+   "start": 829.91,
+   "sec": 2.7892809969999943,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 829.31
+  },
+  {
+   "start": 849.0600000000001,
+   "sec": 3.0449029340000124,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 848.46
+  },
+  {
+   "start": 858.2900000000001,
+   "sec": 2.0298340219999664,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 857.69
+  },
+  {
+   "start": 872.6800000000001,
+   "sec": 2.3220091469999753,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 872.08
+  },
+  {
+   "start": 887.0600000000001,
+   "sec": 2.016493972999975,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 886.46
+  },
+  {
+   "start": 898.6,
+   "sec": 2.1813815269999903,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 898
+  },
+  {
+   "start": 916.0600000000001,
+   "sec": 2.6693929209999623,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 915.46
+  },
+  {
+   "start": 922.91,
+   "sec": 1.1818635309999808,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 922.31
+  },
+  {
+   "start": 939.45,
+   "sec": 1.4679169380000094,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 938.85
+  },
+  {
+   "start": 951.14,
+   "sec": 0.6181968299999717,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 950.54
+  },
+  {
+   "start": 965.14,
+   "sec": 0.6356371750000399,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 964.54
+  },
+  {
+   "start": 972.6800000000001,
+   "sec": 0.8849888720000163,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 972.08
+  },
+  {
+   "start": 1038.9099999999999,
+   "sec": 2.3779645299999976,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 1038.31
+  },
+  {
+   "start": 1091.75,
+   "sec": 2.083449307999981,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 1091.15
+  },
+  {
+   "start": 1157.06,
+   "sec": 0.5883089260000269,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1156.46
+  },
+  {
+   "start": 1162.83,
+   "sec": 2.591040471000015,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 1162.23
+  },
+  {
+   "start": 1221.83,
+   "sec": 1.1134865480000153,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1221.23
+  },
+  {
+   "start": 1271.6,
+   "sec": 2.7270501359999764,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 1271
+  },
+  {
+   "start": 1336.29,
+   "sec": 2.172423947000003,
+   "lines": 1,
+   "changes": 2,
+   "firstArrive": 1335.69
+  },
+  {
+   "start": 1407.83,
+   "sec": 1.060064626999956,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1407.23
+  },
+  {
+   "start": 1492.06,
+   "sec": 3.1990223540000153,
+   "lines": 1,
+   "changes": 1,
+   "firstArrive": 1491.46
+  },
+  {
+   "start": 1597.06,
+   "sec": 0.5748314610000234,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1596.46
+  },
+  {
+   "start": 1707.4499999999998,
+   "sec": 0.9309111559999874,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1706.85
+  },
+  {
+   "start": 1804.54,
+   "sec": 0.6928576929999981,
+   "lines": 1,
+   "changes": 0,
+   "firstArrive": 1804.54
+  }
+ ]
+}

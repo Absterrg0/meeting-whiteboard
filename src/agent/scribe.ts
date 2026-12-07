@@ -13,6 +13,7 @@
  */
 import { performance } from "node:perf_hooks";
 import { streamText, tool, type ModelMessage, type ToolSet } from "ai";
+import { z } from "zod";
 import { OPS } from "../core/ops.js";
 import type { Op } from "../core/ops.js";
 import type { DocState, Utterance } from "../core/types.js";
@@ -27,7 +28,7 @@ import {
   type ModelRef,
   type Usage,
 } from "./llm.js";
-import { CONSOLIDATE_INSTRUCTIONS, FINAL_INSTRUCTIONS, REVIEW_INSTRUCTIONS, SCRIBE_PROMPT } from "./prompt.js";
+import { CONSOLIDATE_INSTRUCTIONS, FINAL_INSTRUCTIONS, REVIEW_INSTRUCTIONS, scribePrompt } from "./prompt.js";
 
 /** Applies one operation to the live session state; returns its summary or the validation error. */
 export type ApplyFn = (op: Op) => { ok: true; summary: string } | { ok: false; error: string };
@@ -81,6 +82,17 @@ export interface ScribeConfig {
   contextLines: number;
   /** Team vocabulary block appended to the system prompt (canonical spellings); "" for none. */
   vocabulary?: string;
+  /**
+   * "turn" (default): the prompt for a few new lines per turn. "batch": for turns that carry a
+   * minute or two of the meeting (SCRIBE_PROMPT=batch, with LIVE_BATCH_SECONDS around 120).
+   */
+  prompt?: "turn" | "batch";
+  /**
+   * "separate" (default): one tool per operation. "batched": one apply_ops tool whose ops text
+   * holds every operation of the turn as JSON lines (SCRIBE_TOOLS=batched), about half the output
+   * tokens per operation. Operations are applied when the call is complete, not one by one.
+   */
+  tools?: "separate" | "batched";
 }
 
 const SCRIBE_TOOLS = ["set_meeting_info", "upsert_topic", "record_item", "update_item", "supersede_item", "confirm_item"] as const;
@@ -96,6 +108,80 @@ const TOOL_DESCRIPTIONS: Record<(typeof SCRIBE_TOOLS)[number], string> = {
   supersede_item:
     "Replace a topic's current answer: the old item becomes superseded and the replacement (recorded first, usually as proposed) becomes the live answer. Use when the team reverses or replaces an earlier choice.",
 };
+
+/** One operation's fields, from its schema, for the apply_ops description. */
+function fieldList(name: (typeof SCRIBE_TOOLS)[number]): string {
+  const js = z.toJSONSchema(OPS[name], { io: "input", unrepresentable: "any" }) as {
+    properties: Record<string, { description?: string; enum?: string[]; type?: string | string[]; anyOf?: unknown }>;
+    required?: string[];
+  };
+  const req = new Set(js.required ?? []);
+  return Object.entries(js.properties)
+    .map(([k, v]) => {
+      const bits = [req.has(k) ? "required" : "optional"];
+      if (v.enum) bits.push(`one of ${v.enum.join("|")}`);
+      if (v.type === "array") bits.push("array of ids");
+      if (v.description) bits.push(v.description);
+      return `  - ${k} (${bits.join("; ")})`;
+    })
+    .join("\n");
+}
+
+/** The apply_ops tool's description: what each operation does and its fields. */
+export function applyOpsDescription(): string {
+  return [
+    "Apply the turn's operations, in order. `ops` is text with one operation per line, each a compact JSON object: {\"op\": \"<operation>\", ...fields}. Example line: {\"op\":\"update_item\",\"id\":\"dec-queue-sqs\",\"status\":\"accepted\",\"reason\":\"agreed by the team\",\"ts\":\"00:04:12\",\"quote\":\"let's go with SQS\"}",
+    "Operations:",
+    ...SCRIBE_TOOLS.map((n) => `${n}: ${TOOL_DESCRIPTIONS[n]}\n${fieldList(n)}`),
+  ].join("\n");
+}
+
+/** Splits apply_ops text into operations: JSON lines, or a JSON array of objects. */
+export function parseOps(raw: unknown): { ops: { name: string; input: Record<string, unknown> }[]; errors: string[] } {
+  const ops: { name: string; input: Record<string, unknown> }[] = [];
+  const errors: string[] = [];
+  let rows: unknown[] = [];
+  if (Array.isArray(raw)) rows = raw;
+  else if (typeof raw === "string") {
+    const t = raw.trim();
+    let arr: unknown = null;
+    if (t.startsWith("[")) {
+      try {
+        arr = JSON.parse(t);
+      } catch {
+        arr = null;
+      }
+    }
+    if (Array.isArray(arr)) rows = arr;
+    else
+      rows = t
+        .split("\n")
+        .map((l) => l.trim().replace(/,$/, ""))
+        .filter((l) => l && l !== "[" && l !== "]");
+  } else errors.push("ops must be text with one JSON operation per line");
+  rows.forEach((r, k) => {
+    let o: unknown = r;
+    if (typeof r === "string") {
+      try {
+        o = JSON.parse(r);
+      } catch {
+        errors.push(`line ${k + 1}: not valid JSON`);
+        return;
+      }
+    }
+    if (!o || typeof o !== "object" || Array.isArray(o)) {
+      errors.push(`line ${k + 1}: not a JSON object`);
+      return;
+    }
+    const { op, ...input } = o as Record<string, unknown>;
+    if (typeof op !== "string" || !(SCRIBE_TOOLS as readonly string[]).includes(op)) {
+      errors.push(`line ${k + 1}: "op" must be one of ${SCRIBE_TOOLS.join(", ")}`);
+      return;
+    }
+    ops.push({ name: op, input: { ...input, __line: k + 1 } });
+  });
+  return { ops, errors };
+}
 
 function line(u: Utterance): string {
   return `[${u.ts}] ${u.speaker}: ${u.text}`;
@@ -152,13 +238,40 @@ export class Scribe {
   constructor(public config: ScribeConfig) {
     this.ref = parseModel(config.model);
     this.reviewRef = parseModel(config.reviewModel ?? config.model);
-    this.system = config.vocabulary ? `${SCRIBE_PROMPT}\n\n${config.vocabulary}` : SCRIBE_PROMPT;
+    const prompt = scribePrompt({ batch: config.prompt === "batch", batchedTool: config.tools === "batched" });
+    this.system = config.vocabulary ? `${prompt}\n\n${config.vocabulary}` : prompt;
   }
 
   /** Tool set is built once so its definitions (and the cached prefix) never change. */
   private toolSet(): ToolSet {
     if (this.tools) return this.tools;
     const tools: ToolSet = {};
+    if (this.config.tools === "batched") {
+      tools.apply_ops = tool({
+        description: applyOpsDescription(),
+        inputSchema: z.object({ ops: z.union([z.string(), z.array(z.unknown())]).describe("One JSON operation per line.") }),
+        execute: async (input: { ops: unknown }) => {
+          const apply = this.currentApply;
+          if (!apply) throw new Error("no active turn");
+          const { ops, errors } = parseOps(input.ops);
+          const done: string[] = [];
+          for (const { name, input: raw } of ops) {
+            const { __line, ...fields } = raw;
+            const r = apply({ name, input: fields } as Op);
+            if (r.ok) done.push(`line ${__line}: ok: ${r.summary}`);
+            else errors.push(`line ${__line} (${name}): ${r.error}`);
+          }
+          if (errors.length) {
+            this.stepErrors.push(...errors.map((e) => `apply_ops ${e}`));
+            // A tool error sends the model a correction round; what was applied stays applied.
+            throw new Error(`${done.length} line(s) applied; these failed and were not applied:\n${errors.join("\n")}\nSend only corrected versions of the failed lines.`);
+          }
+          return done.length ? done.join("\n") : "ok: no operations";
+        },
+      });
+      this.tools = tools;
+      return tools;
+    }
     for (const name of SCRIBE_TOOLS) {
       tools[name] = tool({
         description: TOOL_DESCRIPTIONS[name],

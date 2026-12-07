@@ -70,6 +70,7 @@ By default a call gets its notes after it ends: one model call over the transcri
 | `LIVE_CLIP` | off | `pack`: batch everyone's speech into one request per clip (10 s wait, 1 s pause, 5 s minimum), as Groq's free tier needs. |
 | `EMPTY_TIMEOUT_SECONDS` | `120` | How long the bot stays in an empty channel. |
 | `LIVE_BATCH_SECONDS`, `LIVE_CONSOLIDATE_SECONDS` | `0.6`, `600` | The live doc's pace, for meetings that have it. |
+| `SCRIBE_PROMPT`, `SCRIBE_TOOLS`, `FINAL_CORRECTION` | `turn`, `separate`, `always` | Big batches: `batch`, `batched` and `retranscribed` with `LIVE_BATCH_SECONDS=100` and `LIVE_CONSOLIDATE_SECONDS=0` cut the live doc from about $2.20 to $0.62 per call-hour at the same checks ([LIVEDOC-BATCH.md](bench/asr/bakeoff/results/LIVEDOC-BATCH.md)). |
 | `VOCAB` | empty | Team terms and first names for the transcription. Set it on the server; this repo is public. |
 | `PUBLISH_OWNER_IDS` | `on` | `off`: no Discord user id in the published notes. |
 

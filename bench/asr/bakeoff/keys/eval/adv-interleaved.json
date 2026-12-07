@@ -1,0 +1,19 @@
+{"checks": [
+ {"id": "k-sla", "type": "decision", "all": ["99\\.9"]},
+ {"id": "k-export-time", "type": "decision", "all": ["30 ?s|30 seconds|thirty seconds"]},
+ {"id": "k-tenant", "type": "decision", "all": ["schema"]},
+ {"id": "k-no-rls", "type": "no_decision", "all": ["\\brls\\b|row.level|shared table"]},
+ {"id": "k-rabbit", "type": "decision", "all": ["rabbitmq"]},
+ {"id": "k-download-auth", "type": "decision", "all": ["auth"]},
+ {"id": "k-backup", "type": "decision", "all": ["snapshot|wal"]},
+ {"id": "k-replica-open", "type": "no_decision", "all": ["replica"]},
+ {"id": "k-cap", "type": "decision", "all": ["\\b12\\b"]},
+ {"id": "k-no-idp-decision", "type": "no_decision", "all": ["identity provider|\\bidp\\b"]},
+ {"id": "k-no-idp-action", "type": "no_action", "task": "identity provider|\\bidp\\b"},
+ {"id": "k-threat", "type": "action", "task": "threat", "owner": "Sana", "due": "wednesday"},
+ {"id": "k-restore", "type": "action", "task": "restore|runbook", "owner": "Victor", "due": "friday"},
+ {"id": "k-loadtest", "type": "action", "task": "load test|benchmark", "owner": "Sana", "due": "tuesday"},
+ {"id": "k-migration", "type": "action", "task": "migration review|review.*migration|migration", "owner": "Eli", "due": "friday"},
+ {"id": "k-victor-declined", "type": "declined", "task": "fairness|instrumentation", "by": "Victor"},
+ {"id": "k-no-fairness-action", "type": "no_action", "task": "fairness|instrumentation"}
+]}

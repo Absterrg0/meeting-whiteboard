@@ -48,6 +48,13 @@ export interface MeetingConfig {
    */
   finalAsr: FinalAsrMode;
   /**
+   * The model pass that corrects the live record against the final transcript. "always" (default):
+   * after every call. "retranscribed" (FINAL_CORRECTION=retranscribed): only when the final
+   * transcript differs from the live one, i.e. with FINAL_ASR=full or when FINAL_ASR=gaps sent
+   * something again. Otherwise the live record, finished by the session, is the final one.
+   */
+  finalCorrection?: FinalCorrectionMode;
+  /**
    * Live clips (LIVE_CLIP): utterances batched into fewer requests (src/voice/clipper.ts). Null
    * or absent: one request per utterance, as before. Needs a worker that takes clips.
    */
@@ -63,6 +70,12 @@ export interface MeetingConfig {
 }
 
 export type FinalAsrMode = "full" | "gaps";
+export type FinalCorrectionMode = "always" | "retranscribed";
+
+/** FINAL_CORRECTION: "retranscribed" skips the correction when nothing was transcribed again. */
+export function finalCorrectionMode(v: string | undefined): FinalCorrectionMode {
+  return v?.trim().toLowerCase() === "retranscribed" ? "retranscribed" : "always";
+}
 
 /** An utterance waiting for live transcription, with where its audio is stored. */
 type LiveItem = ClipItem<LiveLine["audio"]>;
@@ -851,15 +864,24 @@ export class Meeting {
       } else {
         const rebuild = this.deps.rebuildDoc ?? defaultRebuild;
         const live: LiveRecord = { events: this.session.events, transcript: this.session.transcript };
-        try {
-          const r = await rebuild(utterances, dir, this.manifest.title, agent, live);
-          addRoles(this.finalUsage, r.usage);
-          Object.assign(this.manifest.outputs, { doc: r.doc, state: r.state, events: r.events, diagram: r.diagram, docNote: null });
-        } catch (e) {
-          // The live record is still good: publish it rather than nothing.
-          this.log("warn", `final correction failed, keeping the live notes: ${(e as Error).message}`);
+        // Nothing was transcribed again: the final transcript is the live one, and the live
+        // record (already finished, editor included) stands without another model pass.
+        const unchanged = gaps && sent === 0 && !asrError && this.deps.config.finalCorrection === "retranscribed" && live.events.some((e) => e.source === "agent" && !e.reverted);
+        if (unchanged) {
           const r = writeOutputs(dir, this.session.state, this.session.events, this.session.markdown());
-          Object.assign(this.manifest.outputs, { ...r, docNote: `the final correction failed (${(e as Error).message}); these are the notes taken live` });
+          Object.assign(this.manifest.outputs, { ...r, docNote: null });
+          this.log("info", "nothing was transcribed again; the live doc is the final doc (no correction pass)");
+        } else {
+          try {
+            const r = await rebuild(utterances, dir, this.manifest.title, agent, live);
+            addRoles(this.finalUsage, r.usage);
+            Object.assign(this.manifest.outputs, { doc: r.doc, state: r.state, events: r.events, diagram: r.diagram, docNote: null });
+          } catch (e) {
+            // The live record is still good: publish it rather than nothing.
+            this.log("warn", `final correction failed, keeping the live notes: ${(e as Error).message}`);
+            const r = writeOutputs(dir, this.session.state, this.session.events, this.session.markdown());
+            Object.assign(this.manifest.outputs, { ...r, docNote: `the final correction failed (${(e as Error).message}); these are the notes taken live` });
+          }
         }
       }
       if (this.deps.summarize && merged.length) {

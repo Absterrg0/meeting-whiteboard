@@ -49,3 +49,29 @@ tokens), as listed on the pricing page on 7 December 2026. Per-call logs:
 | 5 | Notes call (`notes.ts --no-retry`), m4-technical, Groq packed-clip transcript | 0.075 | one attempt | 1 | 0.0690 | 1.3355 |
 
 Total spent on this test: **1.3355 USD** of the 1.50 cap (four replays 1.2665, one notes call 0.0690). No call failed and no usage-limit or billing error occurred. Configuration 3 (today's local lines) was not replayed: after the four replays, 0.23 USD was left, less than one replay of m1 with it would cost (about 0.30).
+
+# Live-doc batch test: Anthropic spend (7 December 2026, `LIVEDOC-BATCH.md`)
+
+Cap: 4.00 USD for this task, retries included. Same pricing and method as the section above:
+every cost is computed from the token counts in the API responses, per call, in
+`~/bake/livedoc/runs/<run>/calls.jsonl`. Each replay runs with a hard stop at its budget.
+
+| # | Run | Estimate before | Budget stop | Calls | Cost USD | Running total |
+|---|---|---|---|---|---|---|
+| 1 | Step 1, plain `LIVE_BATCH_SECONDS=120`, m1-standup | 0.25 | 0.35 | 9 | 0.0978 | 0.0978 |
+| 2 | Step 1, plain `LIVE_BATCH_SECONDS=120`, m2-planning | 0.20 | 0.35 | 13 | 0.1384 | 0.2362 |
+| 3 | Baseline `LIVE_BATCH_SECONDS=0.6`, adv-flipflop (dev) | 0.53 | 0.70 | 128 | 0.5887 | 0.8249 |
+| 4 | E1 (120 s, batch prompt, batched tool, no consolidation, no final correction), m1-standup | 0.10 | 0.25 | 7 | 0.0640 | 0.8889 |
+| 5 | E1, m2-planning | 0.12 | 0.25 | 12 | 0.0895 | 0.9784 |
+| 6 | E1, adv-flipflop | 0.16 | 0.30 | 21 | 0.1324 | 1.1108 |
+| 7 | E2 (E1 with `LIVE_BATCH_SECONDS=100`), m1-standup and m2-planning | 0.18 | 0.35 | 20 | 0.1573 | 1.2681 |
+| 8 | E2, adv-flipflop | 0.15 | 0.30 | 25 | 0.1266 | 1.3947 |
+| 9 | E2 held-out, m3-customer and m4-technical | 0.40 | 0.60 | 44 | 0.3787 | 1.7734 |
+| 10 | E2 held-out, adv-interleaved and long-60 | 0.55 | 0.70 | 78 | 0.3334 | 2.1068 |
+| 11 | Baseline 0.6, adv-interleaved (held-out) | 0.65 | 0.80 | 128 | 0.5516 | 2.6584 |
+| 12 | Baseline 0.6, m3-customer (held-out) | 0.30 | 0.40 | 68 | 0.2814 | 2.9398 |
+
+Total spent on this task: **2.9398 USD** of the 4.00 cap (twelve replays). The token counts that
+compared separate tool calls with JSON lines came from the token-counting endpoint, which is free.
+No call failed with a usage-limit or billing error. Baselines at 0.6 for m4 (about 1.25) and
+long-60 (about 1.60) were not run: after the held-out run either would have passed the cap.

@@ -34,6 +34,25 @@ export interface SchedulePolicy {
   editorMaxWaitMs: number;
   /** Run a consolidation pass over the recent meeting this often (meeting seconds; 0 = off). */
   consolidateEverySec: number;
+  /**
+   * Close a batch early at a natural break: start the turn once no new line has arrived for this
+   * long (wall ms)... Absent or 0 = off (the batch waits the whole debounce).
+   */
+  batchPauseMs?: number;
+  /** ...but not before the batch has waited this long (wall ms). */
+  batchMinMs?: number;
+}
+
+/**
+ * When the scribe's next turn is due (wall ms), for a batch that started waiting at `opened` (its
+ * first line, or the end of the last turn if lines were pending then) and whose newest line arrived
+ * at `lastLine`. Without a pause rule: `opened + debounceMs`, as always. With one: earlier, once
+ * the meeting has paused for `batchPauseMs` after at least `batchMinMs` of waiting.
+ */
+export function batchDueAt(policy: Pick<SchedulePolicy, "debounceMs" | "batchPauseMs" | "batchMinMs">, opened: number, lastLine: number): number {
+  const full = opened + policy.debounceMs;
+  if (!policy.batchPauseMs) return full;
+  return Math.min(full, Math.max(Math.max(lastLine, opened) + policy.batchPauseMs, opened + (policy.batchMinMs ?? 0)));
 }
 
 export const DEFAULT_SCHEDULE: SchedulePolicy = {
@@ -179,6 +198,12 @@ export class MeetingSession extends EventEmitter {
   speed = 1;
   private timers: NodeJS.Timeout[] = [];
   private turnTimer: NodeJS.Timeout | null = null;
+  /** When the turn timer fires (wall ms). */
+  private turnTimerDue = 0;
+  /** When the open batch started waiting (wall ms): its first line, or the end of the last turn. */
+  private batchOpenedAt: number | null = null;
+  /** When the newest line arrived (wall ms). */
+  private lastLineAt = 0;
   private editorTimer: NodeJS.Timeout | null = null;
   private replayQueue: Utterance[] = [];
 
@@ -247,6 +272,7 @@ export class MeetingSession extends EventEmitter {
     const t = u.t ?? Math.max(this.meetingTime(), this.transcript.at(-1)?.t ?? 0);
     const utt: Utterance = { t, ts: formatTs(t), speaker: u.speaker, text: u.text, idx: this.transcript.length };
     this.transcript.push(utt);
+    this.lastLineAt = Date.now();
     this.emit("utterance", utt);
     this.changed();
     this.schedule();
@@ -461,12 +487,24 @@ export class MeetingSession extends EventEmitter {
   }
 
   private schedule() {
-    if (this.disposed || this.manual || this.agentBusy || this.turnTimer || this.pendingCount() === 0 || this.isGated()) return;
-    const wait = this.status === "running" ? this.policy.debounceMs : 0;
+    if (this.disposed || this.manual || this.agentBusy || this.pendingCount() === 0 || this.isGated()) return;
+    const now = Date.now();
+    let due = now;
+    if (this.status === "running") {
+      this.batchOpenedAt ??= now;
+      due = batchDueAt(this.policy, this.batchOpenedAt, this.lastLineAt);
+    }
+    // Without a pause rule the due time never moves, so a line that arrives while the timer runs
+    // leaves it alone (as before); with one, each line pushes the pause deadline back.
+    if (this.turnTimer) {
+      if (this.turnTimerDue === due) return;
+      clearTimeout(this.turnTimer);
+    }
+    this.turnTimerDue = due;
     this.turnTimer = setTimeout(() => {
       this.turnTimer = null;
       if (!this.agentBusy) void this.runTurn();
-    }, wait);
+    }, Math.max(0, due - now));
   }
 
   private markEditorDirty(sinceT: number) {
@@ -508,6 +546,8 @@ export class MeetingSession extends EventEmitter {
   private async runAgent(mode: "batch" | "review" | "final"): Promise<Utterance[]> {
     if (this.disposed) return [];
     this.agentBusy = true;
+    // Lines that arrive from now on wait for the next batch, which opens when this turn ends.
+    this.batchOpenedAt = null;
     const fresh = mode === "batch" ? this.transcript.slice(this.processed) : [];
     const upTo = this.transcript.length;
     const transcript = this.transcript.slice(0, upTo);

@@ -130,3 +130,50 @@ export function vocabularyBlock(entries: { term: string; heard: string[] }[]): s
 The transcript comes from speech recognition, which mishears names. These are the team's names and products with their canonical spelling. When a transcript word or phrase is clearly one of them (by sound and context), write the canonical spelling in everything you record, never the misheard form:
 ${lines.join("\n")}`;
 }
+
+// ---------- variants for large batches (off by default) ----------
+
+const TURN_INTRO = `Each user turn brings NEW transcript lines (and sometimes notices of changes a human made in the UI). Record what they change. Most turns need zero to three tool calls. If nothing relevant was said, make no calls and reply "No changes."`;
+
+/**
+ * SCRIBE_PROMPT=batch: for turns that carry a minute or two of the meeting (LIVE_BATCH_SECONDS
+ * around 120). Measured with the default prompt, such turns recorded about half the items a
+ * per-line scribe records: separate commitments merged, minor facts and findings dropped.
+ */
+const BATCH_INTRO = `Each user turn brings the NEW transcript lines of the last minute or two (often ten to twenty lines, from several speakers and sometimes on several topics), and sometimes notices of changes a human made in the UI. Work through the new lines in order and record everything they establish or change, so that the record is as complete as if you had seen each line on its own:
+- Every requirement, non-goal, fact (numbers, how things work today, findings someone reports), decision (including options proposed or turned down) and action item is its own item. Do not merge separate things into one item: two commitments (even by the same person), a decision and the action that follows from it, or a finding and the decision it leads to are separate items. Do not leave something out because it seems minor.
+- Record where the discussion ended up within these lines: a proposal that is agreed, revised or turned down later in the same lines is recorded once, in its final state (with revised_from for an earlier value), not recorded and then updated.
+- An option that was proposed and then turned down within these lines, or accepted and then reversed, is still recorded, as a rejected decision with the reason given, so the doc shows it was considered; the final answer is the live one.
+- Action items: the owner is the person who commits (often the one who answers "I can do that", not the one who asks), and the due date is the last one agreed for that action, exactly as said.
+A batch of new lines usually needs several operations, often five to fifteen. If nothing relevant was said, make no calls and reply "No changes."`;
+
+const SEPARATE_PROCESS = `## Process
+- Make all tool calls for the turn at once, in dependency order (an item that creates a topic before other items in it).
+- If a tool returns an error, fix that call; do not repeat calls that succeeded.
+- After the calls, reply with one short line (or "No changes.").`;
+
+/**
+ * SCRIBE_TOOLS=batched: one apply_ops call carries every operation of the turn as JSON lines.
+ * Counted with the token-counting endpoint on recorded turns: a separate tool call costs about
+ * 310 output tokens per operation, mostly per-parameter framing; the same operations as compact
+ * JSON lines in one string cost about 150.
+ */
+const BATCHED_PROCESS = `## Process
+- You have one tool, apply_ops. Make ONE apply_ops call per turn holding all of the turn's operations, one per line of its ops text, in the order they should be applied (an item that creates a topic before other items in it). Each line is one compact JSON object: {"op": "<operation>", ...its fields}. The operations and their fields are in the tool's description; leave out optional fields you do not need.
+- Keep each operation lean: the quote is 3 to 8 consecutive words copied exactly from the line, and the detail one or two sentences.
+- If some lines fail, the result names them and says why; the others were applied. Send only corrected versions of the failed lines, in one new apply_ops call.
+- After the call, reply with one short line (or "No changes.").`;
+
+/** The scribe's system prompt; with no options it is SCRIBE_PROMPT, byte for byte. */
+export function scribePrompt(opts: { batch?: boolean; batchedTool?: boolean } = {}): string {
+  let p = SCRIBE_PROMPT;
+  if (opts.batch) {
+    if (!p.includes(TURN_INTRO)) throw new Error("scribePrompt: turn intro not found");
+    p = p.replace(TURN_INTRO, BATCH_INTRO);
+  }
+  if (opts.batchedTool) {
+    if (!p.includes(SEPARATE_PROCESS)) throw new Error("scribePrompt: process section not found");
+    p = p.replace(SEPARATE_PROCESS, BATCHED_PROCESS).replace("You work only through the tools;", "You work only through the apply_ops tool;");
+  }
+  return p;
+}

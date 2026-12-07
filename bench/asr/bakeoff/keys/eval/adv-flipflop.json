@@ -1,0 +1,16 @@
+{"checks": [
+ {"id": "k-mirror", "type": "decision", "all": ["npm", "pypi", "maven"]},
+ {"id": "k-docker", "type": "decision", "all": ["docker"]},
+ {"id": "k-storage-s3", "type": "decision", "all": ["s3|object stor"]},
+ {"id": "k-storage-pg", "type": "decision", "all": ["postgres"]},
+ {"id": "k-no-dynamo", "type": "no_decision", "all": ["dynamo"]},
+ {"id": "k-kafka", "type": "decision", "all": ["kafka"]},
+ {"id": "k-access", "type": "decision", "all": ["read.only"]},
+ {"id": "k-attest-open", "type": "open", "all": ["attestation|provenance"]},
+ {"id": "k-priya", "type": "action", "task": "benchmark|latency", "owner": "Priya", "due": "monday"},
+ {"id": "k-lena", "type": "action", "task": "invalidation", "owner": "Lena", "due": "friday"},
+ {"id": "k-omar-declined", "type": "declined", "task": "invalidation", "by": "Omar"},
+ {"id": "k-omar", "type": "action", "task": "attestation|inventor|provenance|build platform", "owner": "Omar", "due": "thursday"},
+ {"id": "k-no-cdn", "type": "no_decision", "all": ["cdn"]},
+ {"id": "k-smalltalk", "type": "no_item", "all": ["incident rotation"]}
+]}

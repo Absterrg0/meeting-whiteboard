@@ -38,6 +38,10 @@ export interface AgentConfig {
    * service sets it).
    */
   vocabulary: string;
+  /** Scribe prompt: "turn" (default) or "batch" for minute-long batches (SCRIBE_PROMPT). */
+  prompt: "turn" | "batch";
+  /** Scribe tools: "separate" (default) or one "batched" apply_ops tool (SCRIBE_TOOLS). */
+  tools: "separate" | "batched";
 }
 
 function effortFrom(v: string | undefined, fallback: Effort): Effort {
@@ -66,6 +70,8 @@ export function configFromEnv(overrides: Partial<AgentConfig> = {}): AgentConfig
     checkpointTokens: 60_000,
     contextLines: 30,
     vocabulary: "",
+    prompt: process.env.SCRIBE_PROMPT?.trim() === "batch" ? "batch" : "turn",
+    tools: process.env.SCRIBE_TOOLS?.trim() === "batched" ? "batched" : "separate",
     ...overrides,
     ...(overrides.model && !overrides.editorModel && !process.env.EDITOR_MODEL ? { editorModel: defaultEditorModel(overrides.model) } : {}),
     ...(overrides.model && !overrides.reviewModel && !process.env.REVIEW_MODEL ? { reviewModel: overrides.model } : {}),

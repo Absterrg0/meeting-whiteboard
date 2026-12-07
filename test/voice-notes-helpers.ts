@@ -10,7 +10,7 @@ import type { SummaryInput, SummaryResult } from "../src/agent/summary.js";
 import { createApi } from "../src/voice/api.js";
 import { ScriptedVoiceSource } from "../src/voice/fakeSource.js";
 import { MeetingManager } from "../src/voice/manager.js";
-import { DEFAULT_MEETING_CONFIG, type MeetingConfig } from "../src/voice/meeting.js";
+import { DEFAULT_MEETING_CONFIG, type MeetingConfig, type MeetingDeps } from "../src/voice/meeting.js";
 import { shareUrl, type MeetingPublishing, type PublishJob, type PublishResult } from "../src/voice/publish.js";
 import { LocalDirSink } from "../src/voice/sink.js";
 import type { DocMode } from "../src/voice/types.js";
@@ -32,6 +32,8 @@ export interface SetupOptions {
   root?: string;
   /** PUBLISH_OWNER_IDS: false publishes no Discord user id at all. */
   ownerIds?: boolean;
+  /** The final pass on the doc (default: the service's own, with the fake agent). */
+  rebuildDoc?: MeetingDeps["rebuildDoc"];
 }
 
 export function setup(opts: SetupOptions = {}) {
@@ -83,6 +85,7 @@ export function setup(opts: SetupOptions = {}) {
     config: { ...DEFAULT_MEETING_CONFIG, emptyTimeoutMs: 60, finalPollMs: 5, checkpointMs: 3600_000, ...opts.config },
     summarize,
     publishing,
+    ...(opts.rebuildDoc ? { rebuildDoc: opts.rebuildDoc } : {}),
   });
   const app = createApi({ manager, secret: SECRET, sink, ready: () => null, health: async () => ({ ok: true }) });
   const call = (path: string, init: { method?: string; body?: unknown } = {}) =>

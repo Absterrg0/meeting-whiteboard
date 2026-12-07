@@ -15,7 +15,7 @@ import { clipPolicyFromEnv } from "./clipper.js";
 import { DiscordGateway } from "./discord.js";
 import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
-import { DEFAULT_MEETING_CONFIG, finalAsrMode, type Logger } from "./meeting.js";
+import { DEFAULT_MEETING_CONFIG, finalAsrMode, finalCorrectionMode, type Logger } from "./meeting.js";
 import { checkFacts, checkStatic, policyFromEnv } from "./policy.js";
 import { Publisher, shareUrl, type MeetingPublishing } from "./publish.js";
 import { agentSetup, liveSchedule } from "./setup.js";
@@ -151,6 +151,7 @@ async function main() {
       maxDurationMs: num("MAX_MEETING_HOURS", 4) * 3600_000,
       sinkAudio: env.SINK_AUDIO !== "0",
       finalAsr: finalAsrMode(env.FINAL_ASR),
+      finalCorrection: finalCorrectionMode(env.FINAL_CORRECTION),
       schedule: liveSchedule(env),
       clip: clipPolicyFromEnv(env),
       clipContext: ["1", "on", "true"].includes(env.LIVE_CLIP_CONTEXT?.trim().toLowerCase() ?? ""),

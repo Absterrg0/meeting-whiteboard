@@ -32,6 +32,8 @@ export interface AgentSetup {
  *    lines said meanwhile go in the same turn. Default 0.6. 20 gives about three turns a minute
  *    at most instead of one per line.
  *  - LIVE_CONSOLIDATE_SECONDS: how often a pass re-reads the recent meeting. Default 600; 0 = never.
+ *  - LIVE_BATCH_PAUSE_SECONDS: close a batch early once no line has arrived for this long (a
+ *    natural break), but not before LIVE_BATCH_MIN_SECONDS (default 0). Unset or 0 = off.
  * A value that is not a number of seconds from 0 up is ignored.
  */
 export function liveSchedule(env: NodeJS.ProcessEnv = process.env): Partial<SchedulePolicy> {
@@ -45,6 +47,10 @@ export function liveSchedule(env: NodeJS.ProcessEnv = process.env): Partial<Sche
   if (batch !== null) out.debounceMs = Math.round(batch * 1000);
   const consolidate = seconds("LIVE_CONSOLIDATE_SECONDS");
   if (consolidate !== null) out.consolidateEverySec = consolidate;
+  const pause = seconds("LIVE_BATCH_PAUSE_SECONDS");
+  if (pause) out.batchPauseMs = Math.round(pause * 1000);
+  const min = seconds("LIVE_BATCH_MIN_SECONDS");
+  if (pause && min !== null) out.batchMinMs = Math.round(min * 1000);
   return out;
 }
 

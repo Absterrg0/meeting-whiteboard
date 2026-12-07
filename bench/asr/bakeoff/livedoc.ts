@@ -31,7 +31,7 @@ import { wrapLanguageModel, type LanguageModel } from "ai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { emptyUsage, setModelFactory, type ModelRef } from "../../../src/agent/llm.js";
 import type { AgentRuntime } from "../../../src/agent/index.js";
-import { MeetingSession, percentile } from "../../../src/session.js";
+import { batchDueAt, DEFAULT_SCHEDULE, MeetingSession, percentile } from "../../../src/session.js";
 import type { Utterance } from "../../../src/core/types.js";
 import { liveSchedule, agentSetup } from "../../../src/voice/setup.js";
 
@@ -50,6 +50,8 @@ const BATCH = Number(arg("batch", "0.6"));
 const BUDGET = Number(arg("budget", "0"));
 const DRY = arg("dry") ? Number(arg("dry")) : null;
 const CALLS = (arg("calls") ?? "m1-standup,m2-planning,m3-customer,m4-technical").split(",");
+/** FINAL_CORRECTION=retranscribed: skip the correction when nothing was transcribed again (here: never). */
+const SKIP_FINAL = (process.env.FINAL_CORRECTION ?? "always").trim() === "retranscribed";
 if (!DRY && !(BUDGET > 0)) throw new Error("--budget is required for a paid run");
 process.env.LIVE_BATCH_SECONDS = String(BATCH);
 mkdirSync(OUT, { recursive: true });
@@ -201,41 +203,64 @@ async function replay(call: string) {
   const agent = DRY !== null ? DRY_AGENT : setup.make();
   if (!agent) throw new Error(`no doc agent: ${setup.note}`);
   const schedule = liveSchedule(process.env);
-  const policy = { debounceMs: 600, editorDebounceMs: 5000, editorMaxWaitMs: 20000, consolidateEverySec: 600, ...schedule };
+  const policy = { ...DEFAULT_SCHEDULE, ...schedule };
+  // The session's batching rule (batchDueAt) on the simulated clock, in seconds.
+  const sec = { debounceMs: policy.debounceMs / 1000, batchPauseMs: (policy.batchPauseMs ?? 0) / 1000, batchMinMs: (policy.batchMinMs ?? 0) / 1000 };
   const dir = join(OUT, call);
   mkdirSync(dir, { recursive: true });
   const s = new MeetingSession({ id: "live", outDir: dir, title: call, agent, reviewOnFinish: false, manual: true, schedule });
   s.on("error", () => {});
   tagCharges(s);
 
-  const debounce = policy.debounceMs / 1000;
   const arriveOf = new Map<number, Line>();
   const docLag: number[] = [];
   const speechLag: number[] = [];
-  const turns: { start: number; sec: number; lines: number }[] = [];
+  const turns: { start: number; sec: number; lines: number; changes: number; firstArrive: number }[] = [];
   let clock = 0;
   let editorFree = 0;
   let i = 0;
   const n = lines.length;
-  const t0 = performance.now();
-  while (i < n || s.pendingCount() > 0) {
-    // A turn starts one debounce after the first pending line arrives, or after the last turn ended.
-    if (s.pendingCount() === 0) clock = Math.max(clock, lines[i]!.arrive) + debounce;
-    else clock += debounce;
+  // The call is over once the last word is said and the last line is in. The service then runs
+  // finish(), which takes what is pending at once instead of waiting out the batch.
+  const endAt = Math.max(meta.call_sec, lines.at(-1)?.arrive ?? 0);
+  let lastLine = 0;
+  const take = () => {
     while (i < n && lines[i]!.arrive <= clock) {
       const l = lines[i++]!;
       s.setClock(clock);
       const u = s.addUtterance({ speaker: l.speaker, text: l.text, t: l.t });
       arriveOf.set(u.idx, l);
+      lastLine = l.arrive;
+    }
+  };
+  const t0 = performance.now();
+  while (i < n || s.pendingCount() > 0) {
+    // The batch opens at its first line, or when the last turn ended with lines already pending.
+    if (s.pendingCount() === 0) clock = Math.max(clock, lines[i]!.arrive);
+    take();
+    const opened = clock;
+    for (;;) {
+      let due = batchDueAt(sec, opened, lastLine);
+      if (due > endAt) due = Math.max(endAt, clock);
+      if (i < n && lines[i]!.arrive <= due) {
+        clock = lines[i]!.arrive;
+        take();
+        continue;
+      }
+      clock = Math.max(clock, due);
+      break;
     }
     s.setClock(clock);
     const start = clock;
     const w0 = performance.now();
+    const ev0 = s.events.length;
+    const pendingFrom = s.transcript.slice(s.transcript.length - s.pendingCount());
+    const firstArrive = pendingFrom.length ? arriveOf.get(pendingFrom[0]!.idx)!.arrive : clock;
     const done = await s.runTurn();
-    const sec = DRY !== null ? DRY : (performance.now() - w0) / 1000;
-    clock += sec;
+    const took = DRY !== null ? DRY : (performance.now() - w0) / 1000;
+    clock += took;
     s.setClock(clock);
-    turns.push({ start, sec, lines: done.length });
+    turns.push({ start, sec: took, lines: done.length, changes: s.events.length - ev0, firstArrive });
     for (const u of done) {
       const l = arriveOf.get(u.idx)!;
       docLag.push(clock - l.arrive);
@@ -257,13 +282,25 @@ async function replay(call: string) {
       }
     }
   }
+  const liveEnd = clock;
+  let endSec = 0;
+  let correctionSec = 0;
   const liveDoc = s.markdown();
   let finalDoc = liveDoc;
   let state = s.state;
   if (DRY === null) {
     // End of call: what is left, the editor; then the correction against the final transcript.
     phase = "end";
+    const e0 = performance.now();
     await s.finish();
+    endSec = (performance.now() - e0) / 1000;
+  }
+  if (DRY === null && SKIP_FINAL) {
+    // Nothing was transcribed again, so the final transcript is the live one: the live record stands.
+    finalDoc = s.markdown();
+    state = s.state;
+    writeFileSync(join(dir, "log.json"), JSON.stringify({ live: s.log, final: [] }, null, 1));
+  } else if (DRY === null) {
     const live = { events: s.events.map((e) => ({ ...e })), transcript: s.transcript.slice() };
     const finalAgent = setup.make()!;
     const f = new MeetingSession({ id: "final", outDir: dir, title: call, agent: finalAgent, manual: true, reviewOnFinish: false });
@@ -272,7 +309,9 @@ async function replay(call: string) {
     f.loadRecorded(live.events, live.transcript);
     f.setClock(live.transcript.at(-1)?.t ?? 0);
     const final: Utterance[] = live.transcript.map((u) => ({ ...u }));
+    const c0 = performance.now();
     await f.correctFromFinal(final);
+    correctionSec = (performance.now() - c0) / 1000;
     finalDoc = f.markdown();
     state = f.state;
     f.persistAll();
@@ -289,13 +328,25 @@ async function replay(call: string) {
   const summary = {
     call,
     batchSeconds: BATCH,
+    env: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(LIVE_|FINAL_CORRECTION|SCRIBE_|EFFORT|MODEL|REVIEW_|EDITOR_|FAST_THINKING)/.test(k))),
     callSec: meta.call_sec,
     lines: n,
     scribeTurns: turns.length,
     turnsPerMin: Math.round((turns.length / (meta.call_sec / 60)) * 100) / 100,
     meanLinesPerTurn: Math.round((n / turns.length) * 100) / 100,
     meanTurnSec: Math.round((turns.reduce((a, x) => a + x.sec, 0) / turns.length) * 100) / 100,
-    docLag: { p50: q(docLag, 50), p90: q(docLag, 90) },
+    docLag: { p50: q(docLag, 50), p90: q(docLag, 90), max: q(docLag, 100) },
+    // The longest stretch of the call with no scribe turn ending, from the first line to the end.
+    // How long the doc went without an update while something said was waiting for one: for each
+    // turn, from the previous turn's end (or its first line's arrival, if later) to its own end.
+    maxUpdateGapSec: Math.round(Math.max(0, ...turns.map((t, k) => t.start + t.sec - Math.max(k ? turns[k - 1]!.start + turns[k - 1]!.sec : 0, t.firstArrive))) * 10) / 10,
+    endAt: Math.round(endAt * 10) / 10,
+    liveEnd: Math.round(liveEnd * 10) / 10,
+    endPhaseSec: Math.round(endSec * 10) / 10,
+    correctionSec: Math.round(correctionSec * 10) / 10,
+    // From the end of the call (the last word) to the finished doc: the last turn, finish() and the correction.
+    toFinishedDocSec: Math.round((Math.max(liveEnd, endAt) + endSec + correctionSec - meta.call_sec) * 10) / 10,
+    finalCorrection: SKIP_FINAL ? "skipped" : "ran",
     speechEndToDoc: { p50: q(speechLag, 50), p90: q(speechLag, 90) },
     docLagSamples: docLag.map((x) => Math.round(x * 100) / 100),
     speechLagSamples: speechLag.map((x) => Math.round(x * 100) / 100),

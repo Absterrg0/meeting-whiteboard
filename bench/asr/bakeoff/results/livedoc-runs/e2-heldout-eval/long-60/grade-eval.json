@@ -1,0 +1,14 @@
+{
+ "det": 8,
+ "det_of": 9,
+ "key": 12,
+ "key_of": 14,
+ "checks": 20,
+ "checks_of": 23,
+ "failed": [
+  "writer-diag: /batch writer|writer/ not found in diagram",
+  "k-partitions",
+  "k-no-legend"
+ ],
+ "items": 30
+}

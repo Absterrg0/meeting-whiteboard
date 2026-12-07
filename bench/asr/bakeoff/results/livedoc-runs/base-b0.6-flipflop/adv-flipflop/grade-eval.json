@@ -1,0 +1,12 @@
+{
+ "det": 13,
+ "det_of": 13,
+ "key": 13,
+ "key_of": 14,
+ "checks": 26,
+ "checks_of": 27,
+ "failed": [
+  "k-smalltalk"
+ ],
+ "items": 38
+}
