@@ -7,9 +7,17 @@ The ASR worker: HTTP on loopback inside the container. Node starts it (src/voice
                                   [{"start": sec, "path": "/abs/file.pcm", "offset": bytes, "bytes": n}]}]}
                                -> {"id": ...}   (final pass, all tracks of one meeting)
   GET  /v1/jobs/<id>           {status: queued|running|done|error, progress, lines?, error?}
+  POST /v1/clip                {"parts": [{"speaker": "<id>", "utterances": [{"start", "path", "offset", "bytes"}]}],
+                                "context": "<end of the previous text>"}
+                               -> {parts: [{speaker, text, language, speech_sec}], backend, skipped, budget: {level, stretch}}
+                               (several utterances, of one speaker or several, in one request: src/voice/clipper.ts)
 
 Settings come from the environment (see .env.example): ASR_MODEL, ASR_MODEL_DIR, ASR_THREADS,
 ASR_COMPUTE_TYPE, ASR_LANGUAGES, ASR_VOCAB_FILE, ASR_HOST, ASR_PORT, ASR_TOKEN.
+ASR_BACKEND=groq sends the audio to Groq instead (meeting_asr.backend): GROQ_API_KEY,
+ASR_GROQ_MODELS (turbo,large-v3), ASR_GROQ_LANGUAGE (en), ASR_GROQ_LEDGER (the budget file),
+ASR_GROQ_MAX_WAIT (s a request may wait for the budget), ASR_GROQ_STRETCH (clip wait by budget
+left), ASR_FALLBACK (local: the local model, loaded when Groq cannot take a request; none).
 """
 from __future__ import annotations
 
@@ -25,6 +33,7 @@ from typing import Callable, List, Optional
 
 import numpy as np
 
+from .backend import local_clip
 from .jobs import LIVE, FinalJobs, WorkQueue
 from .presets import FINAL, PRESETS
 from .vocab import load_vocabulary
@@ -61,6 +70,8 @@ class App:
         self.data_root = os.path.realpath(data_root) if data_root else None
         self.work = WorkQueue()
         self.jobs = FinalJobs(self.work, self._run_track)
+        if hasattr(engine, "local_runner"):
+            engine.local_runner = lambda fn: self.work.submit(LIVE, fn).result()
 
     def _check_path(self, path: str) -> str:
         real = os.path.realpath(path)
@@ -80,8 +91,25 @@ class App:
         preset = PRESETS.get(preset_name, PRESETS["live"])
         return self.work.submit(LIVE, lambda: self.engine.transcribe_utterance(audio, preset, context)).result()
 
+    def clip(self, spec: dict) -> dict:
+        parts = []
+        for p in spec.get("parts") or []:
+            utts = [read_pcm(self._check_path(u["path"]), int(u["offset"]), int(u["bytes"])) for u in p.get("utterances", [])]
+            parts.append((str(p["speaker"]), utts))
+        context = str(spec.get("context") or "")
+        preset = PRESETS["live"]
+        if hasattr(self.engine, "transcribe_clip"):
+            # Groq: network-bound, so it runs on the request's own thread; the local model
+            # (the fallback) still goes through the one work queue.
+            return self.engine.transcribe_clip(parts, context, preset)
+        return self.work.submit(LIVE, lambda: local_clip(self.engine, parts, preset)).result()
+
     def health(self) -> dict:
+        extra = {}
+        if hasattr(self.engine, "budget"):
+            extra = {"budget": self.engine.budget(), "groq": {**self.engine.stats, "by_model": self.engine.by_model}}
         return {
+            **extra,
             "ok": True,
             "ready": True,
             "model": getattr(self.engine, "model_name", "?"),
@@ -149,6 +177,11 @@ def make_handler(app: App):
                     if body is None:
                         return
                     return self._send(200, app.utterance(body, params.get("preset", "live")))
+                if path == "/v1/clip":
+                    body = self._body(MAX_JOB_BYTES)
+                    if body is None:
+                        return
+                    return self._send(200, app.clip(json.loads(body or b"{}")))
                 if path == "/v1/jobs":
                     body = self._body(MAX_JOB_BYTES)
                     if body is None:
@@ -177,24 +210,51 @@ def serve(app: App, host: str, port: int) -> ThreadingHTTPServer:
     return httpd
 
 
-def main() -> None:
-    logging.basicConfig(level=os.environ.get("ASR_LOG_LEVEL", "INFO"), format="[asr] %(message)s", stream=sys.stderr)
+def build_engine(env) -> object:
+    """The local Engine (ASR_BACKEND=local, the default), or GroqEngine with the local one as
+    its fallback (ASR_BACKEND=groq)."""
     from .engine import Engine
 
-    threads = int(os.environ.get("ASR_THREADS", "6"))
-    engine = Engine(
-        model=os.environ.get("ASR_MODEL", "large-v3-turbo"),
-        model_dir=os.environ.get("ASR_MODEL_DIR") or None,
-        threads=threads,
-        compute_type=os.environ.get("ASR_COMPUTE_TYPE", "int8"),
-        languages=[l.strip() for l in os.environ.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
-        vocab=load_vocabulary(os.environ.get("ASR_VOCAB_FILE")),
-        trim=os.environ.get("ASR_TRIM", "1") != "0",
+    def local():
+        return Engine(
+            model=env.get("ASR_MODEL", "large-v3-turbo"),
+            model_dir=env.get("ASR_MODEL_DIR") or None,
+            threads=int(env.get("ASR_THREADS", "6")),
+            compute_type=env.get("ASR_COMPUTE_TYPE", "int8"),
+            languages=[l.strip() for l in env.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
+            vocab=load_vocabulary(env.get("ASR_VOCAB_FILE")),
+            trim=env.get("ASR_TRIM", "1") != "0",
+        )
+
+    if env.get("ASR_BACKEND", "local").strip().lower() != "groq":
+        return local()
+    from .backend import GroqEngine, parse_stretch
+    from .groq import GroqClient, RateLedger
+
+    data = env.get("ASR_DATA_ROOT") or os.path.join(os.path.expanduser("~"), ".cache", "meeting_asr")
+    ledger = RateLedger(env.get("ASR_GROQ_LEDGER") or os.path.join(data, "groq-ledger.json"))
+    engine = GroqEngine(
+        GroqClient(ledger),
+        vocab=load_vocabulary(env.get("ASR_VOCAB_FILE")),
+        models=[m.strip() for m in env.get("ASR_GROQ_MODELS", "turbo,large-v3").split(",") if m.strip()],
+        language=env.get("ASR_GROQ_LANGUAGE", "en").strip() or None,
+        languages=[l.strip() for l in env.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
+        fallback=local if env.get("ASR_FALLBACK", "local").strip().lower() == "local" else None,
+        max_wait=float(env.get("ASR_GROQ_MAX_WAIT", "15")),
+        stretch=parse_stretch(env.get("ASR_GROQ_STRETCH", "0.5:1,0.25:1.5,0:2")),
     )
+    if not engine.client.key:
+        log.warning("ASR_BACKEND=groq but GROQ_API_KEY is not set: every request will use the fallback")
+    return engine
+
+
+def main() -> None:
+    logging.basicConfig(level=os.environ.get("ASR_LOG_LEVEL", "INFO"), format="[asr] %(message)s", stream=sys.stderr)
+    engine = build_engine(os.environ)
     app = App(engine, token=os.environ.get("ASR_TOKEN"), data_root=os.environ.get("ASR_DATA_ROOT"))
     host, port = os.environ.get("ASR_HOST", "127.0.0.1"), int(os.environ.get("ASR_PORT", "8791"))
     httpd = serve(app, host, port)
-    log.info("listening on %s:%d (model %s, %d threads, peak rss %d MB)", host, port, engine.model_name, threads, app.health()["peak_rss_mb"])
+    log.info("listening on %s:%d (model %s, peak rss %d MB)", host, port, engine.model_name, app.health()["peak_rss_mb"])
     httpd.serve_forever()
 
 

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { emptyUsage, type AgentRuntime, type StepInput, type StepResult } from "../src/agent/index.js";
 import { groundSummary, summaryContext, summaryMarkdown, type SummaryDraft, type SummaryInput, type SummaryResult } from "../src/agent/summary.js";
-import type { AsrApi, FinalJobView, FinalLine, FinalTrack, UtteranceResult } from "../src/voice/asrClient.js";
+import type { AsrApi, ClipRequest, ClipResult, FinalJobView, FinalLine, FinalTrack, UtteranceResult } from "../src/voice/asrClient.js";
 
 /** Mean absolute sample value of 16-bit PCM. */
 export function level(pcm: Buffer): number {
@@ -35,6 +35,22 @@ export class FakeAsr implements AsrApi {
   /** What the final pass hears, by loudness (1000, 2000, ...); default "final level <n>". */
   finalText: Record<number, string> = {};
   private jobs = new Map<string, FinalJobView>();
+  /** Clip requests (LIVE_CLIP), as sent. */
+  clips: ClipRequest[] = [];
+  /** What a clip answer says about the free budget. */
+  budget: ClipResult["budget"] = { level: 1, stretch: 1 };
+
+  /** A clip: each part's stored utterances read back by path/offset/bytes, "transcribed" by level and length. */
+  async clip(req: ClipRequest): Promise<ClipResult> {
+    if (this.fail) throw new Error("worker down");
+    this.clips.push(req);
+    const parts = req.parts.map((p) => {
+      const speech = speechOnly(Buffer.concat(p.utterances.map((u) => readFileSync(u.path).subarray(u.offset, u.offset + u.bytes))));
+      const text = speech.length ? `level ${Math.round(level(speech) / 100) * 100} for ${(speech.length / 32000).toFixed(1)} s` : "";
+      return { speaker: p.speaker, text, language: speech.length ? "en" : null };
+    });
+    return { parts, backend: "fake", skipped: parts.every((p) => !p.text), budget: this.budget };
+  }
 
   async utterance(pcm: Buffer): Promise<UtteranceResult> {
     if (this.fail) throw new Error("worker down");

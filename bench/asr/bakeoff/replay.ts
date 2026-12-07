@@ -14,6 +14,11 @@
  * Speed is measured from the worker: per-utterance processing time, and the worker's CPU seconds.
  *
  * BAKEOFF_FINAL=gaps runs the service's FINAL_ASR=gaps instead of the full final pass.
+ * BAKEOFF_WORKER=service runs the service's own worker (`$BAKEOFF_PY -m meeting_asr`, configured by
+ * the environment, e.g. ASR_BACKEND=groq) instead of a bake-off candidate, and LIVE_CLIP (and the
+ * other LIVE_CLIP_* settings) turns on live clips as in the service. Clip contents are the same
+ * as at real speed (every close rule is checked again when an utterance arrives); only the send
+ * times are not, so lag is not measured here (groq_policy.py simulates it).
  *
  * Writes <out>/live.jsonl, final.jsonl (the transcript the notes are written from), timing.json.
  */
@@ -21,7 +26,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Downsampler48to16 } from "../../../src/voice/audio.js";
-import { AsrSupervisor, HttpAsr, type UtteranceResult } from "../../../src/voice/asrClient.js";
+import { AsrSupervisor, HttpAsr, type ClipRequest, type ClipResult, type UtteranceResult } from "../../../src/voice/asrClient.js";
+import { clipPolicyFromEnv } from "../../../src/voice/clipper.js";
 import { ScriptedVoiceSource } from "../../../src/voice/fakeSource.js";
 import { MeetingManager } from "../../../src/voice/manager.js";
 import { DEFAULT_MEETING_CONFIG, finalAsrMode } from "../../../src/voice/meeting.js";
@@ -78,6 +84,13 @@ class TimedAsr extends HttpAsr {
     this.calls.push({ audioSec: pcm16k.length / 32000, wallSec: (Date.now() - t0) / 1000, procSec: r.proc_sec ?? null, language: r.language, skipped: r.skipped });
     return r;
   }
+  clips: { parts: number; backend: string; wallSec: number }[] = [];
+  override async clip(req: ClipRequest, signal?: AbortSignal): Promise<ClipResult> {
+    const t0 = Date.now();
+    const r = await super.clip(req, signal);
+    this.clips.push({ parts: req.parts.length, backend: r.backend, wallSec: (Date.now() - t0) / 1000 });
+    return r;
+  }
 }
 
 async function main() {
@@ -88,7 +101,7 @@ async function main() {
   const port = process.env.BAKEOFF_PORT ?? "8797";
   const asr = new TimedAsr(`http://127.0.0.1:${port}`, token);
   const sup = new AsrSupervisor({
-    python: join(here, "worker.sh"),
+    python: process.env.BAKEOFF_WORKER === "service" ? process.env.BAKEOFF_PY! : join(here, "worker.sh"),
     cwd: join(repo, "asr"),
     api: asr,
     log: (m) => (/^\[asr\] (bake-off|loaded)|error|Error|Traceback/.test(m) ? console.log(m) : undefined),
@@ -124,7 +137,15 @@ async function main() {
     log: (level, msg) => (level !== "info" ? console.log(`${level} ${msg}`) : undefined),
     maxConcurrent: 1,
     now,
-    config: { ...DEFAULT_MEETING_CONFIG, emptyTimeoutMs: 3000, checkpointMs: 3600_000, finalPollMs: 1000, finalAsr },
+    config: {
+      ...DEFAULT_MEETING_CONFIG,
+      emptyTimeoutMs: 3000,
+      checkpointMs: 3600_000,
+      finalPollMs: 1000,
+      finalAsr,
+      clip: clipPolicyFromEnv(process.env),
+      clipContext: process.env.LIVE_CLIP_CONTEXT === "on",
+    },
   });
   const r = await manager.start("910000000000000100", "910000000000000200", people[0]!.userId);
   if (r.kind !== "created") throw new Error(`start: ${r.kind}`);
@@ -179,6 +200,7 @@ async function main() {
       languages: asr.calls.reduce<Record<string, number>>((a, c) => ((a[c.language ?? "none"] = (a[c.language ?? "none"] ?? 0) + 1), a), {}),
     },
     final: { wallSec: finalSec, cpuSec: Math.round((h2.cpu_sec! - h1.cpu_sec!) * 10) / 10, retranscribed: fin?.retranscribed ?? null, error: fin?.asrError ?? null },
+    clips: { requests: asr.clips.length, parts: asr.clips.reduce((n, c) => n + c.parts, 0), backends: asr.clips.reduce<Record<string, number>>((a, c) => ((a[c.backend] = (a[c.backend] ?? 0) + 1), a), {}) },
     worker: { loadRssMb: h0.rss_mb, peakRssMb: h2.peak_rss_mb, languagesSeen: (h2 as unknown as { languages_seen?: unknown }).languages_seen ?? null },
     calls: asr.calls,
   };

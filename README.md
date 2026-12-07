@@ -66,6 +66,8 @@ By default a call gets its notes after it ends: one model call over the transcri
 | `SUMMARY_FALLBACK_MODEL` | the provider's small model | Used after three failed attempts. |
 | `TEAM_TIMEZONE` | `UTC` | The day of the call, from which "Friday" becomes a date. |
 | `FINAL_ASR` | `full` | `gaps`: keep the live lines, transcribe only what the live pass missed. |
+| `ASR_BACKEND` | `local` | `groq`: Groq's hosted Whisper (turbo, then large-v3, then the local model), within its free tier. See [asr/README.md](asr/README.md). |
+| `LIVE_CLIP` | off | `pack`: batch everyone's speech into one request per clip (10 s wait, 1 s pause, 5 s minimum), as Groq's free tier needs. |
 | `EMPTY_TIMEOUT_SECONDS` | `120` | How long the bot stays in an empty channel. |
 | `LIVE_BATCH_SECONDS`, `LIVE_CONSOLIDATE_SECONDS` | `0.6`, `600` | The live doc's pace, for meetings that have it. |
 | `VOCAB` | empty | Team terms and first names for the transcription. Set it on the server; this repo is public. |

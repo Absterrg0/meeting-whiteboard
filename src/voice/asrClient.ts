@@ -39,6 +39,22 @@ export interface FinalJobView {
   error?: string | null;
 }
 
+/** Several stored utterances, of one speaker or several, transcribed in one request (POST /v1/clip). */
+export interface ClipRequest {
+  parts: { speaker: string; utterances: { start: number; path: string; offset: number; bytes: number }[] }[];
+  /** The end of the previous text, for the prompt (LIVE_CLIP_CONTEXT). */
+  context?: string;
+}
+
+export interface ClipResult {
+  parts: { speaker: string; text: string; language: string | null; speech_sec?: number }[];
+  /** Which backend answered: "turbo", "large-v3", "local", or several joined by "+". */
+  backend: string;
+  skipped: boolean;
+  /** Share of the day's free budget left, and how much longer clips should wait because of it. */
+  budget?: { level: number; stretch: number };
+}
+
 export interface AsrHealth {
   ok: boolean;
   ready: boolean;
@@ -54,6 +70,8 @@ export interface AsrApi {
   startFinal(tracks: FinalTrack[]): Promise<string>;
   job(id: string): Promise<FinalJobView>;
   health(): Promise<AsrHealth>;
+  /** Present when the worker takes clips (LIVE_CLIP); without it every utterance goes on its own. */
+  clip?(req: ClipRequest, signal?: AbortSignal): Promise<ClipResult>;
 }
 
 export class AsrError extends Error {
@@ -92,6 +110,10 @@ export class HttpAsr implements AsrApi {
       headers: { "Content-Type": "application/octet-stream" },
       signal,
     });
+  }
+
+  clip(req: ClipRequest, signal?: AbortSignal): Promise<ClipResult> {
+    return this.call("/v1/clip", { method: "POST", body: JSON.stringify(req), headers: { "Content-Type": "application/json" }, signal });
   }
 
   async startFinal(tracks: FinalTrack[]): Promise<string> {

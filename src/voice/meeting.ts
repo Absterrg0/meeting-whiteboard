@@ -19,7 +19,8 @@ import type { Summarize, SummaryResult } from "../agent/summary.js";
 import { toMermaid } from "../core/render.js";
 import { formatTs, type ChangeEvent, type DocState, type Utterance } from "../core/types.js";
 import { MeetingSession, runFinalCorrection, runHeadless, type SchedulePolicy } from "../session.js";
-import type { AsrApi, FinalLine, FinalTrack } from "./asrClient.js";
+import type { AsrApi, ClipResult, FinalLine, FinalTrack } from "./asrClient.js";
+import { ClipBatcher, type ClipItem, type ClipPolicy } from "./clipper.js";
 import { BYTES_PER_SEC } from "./audio.js";
 import { DEFAULT_SEGMENTER, SpeakerSegmenter, type SegmenterOptions, type SpeechSegment } from "./segmenter.js";
 import { emptyPublishState, newSlug, publicFiles, publicLive, type MeetingPublishing, type PublishKind, type PublishSource } from "./publish.js";
@@ -47,6 +48,13 @@ export interface MeetingConfig {
    */
   finalAsr: FinalAsrMode;
   /**
+   * Live clips (LIVE_CLIP): utterances batched into fewer requests (src/voice/clipper.ts). Null
+   * or absent: one request per utterance, as before. Needs a worker that takes clips.
+   */
+  clip?: ClipPolicy | null;
+  /** Prompt each clip with the end of the previous text (LIVE_CLIP_CONTEXT). */
+  clipContext?: boolean;
+  /**
    * When the live doc's model calls run, for a meeting that has the live doc: overrides of the
    * session's defaults (src/session.ts DEFAULT_SCHEDULE). A longer debounce gives the scribe
    * several lines per turn, and so fewer turns.
@@ -55,6 +63,15 @@ export interface MeetingConfig {
 }
 
 export type FinalAsrMode = "full" | "gaps";
+
+/** An utterance waiting for live transcription, with where its audio is stored. */
+type LiveItem = ClipItem<LiveLine["audio"]>;
+/** One speaker's line from a clip (or one utterance's line). */
+interface ClipLine {
+  items: LiveItem[];
+  text: string;
+  language: string | null;
+}
 
 /** FINAL_ASR: "gaps" transcribes only what the live pass missed; anything else is the full pass. */
 export function finalAsrMode(v: string | undefined): FinalAsrMode {
@@ -255,7 +272,12 @@ export class Meeting {
   private audioBytes = new Map<string, number>();
   private periodFiles = new Set<string>();
   private unsentAudio: string[] = [];
-  private liveQueue: { seg: SpeechSegment; ref: LiveLine["audio"] }[] = [];
+  private liveQueue: { items: LiveItem[]; clip: boolean }[] = [];
+  private batcher: ClipBatcher<LiveLine["audio"]> | null = null;
+  /** Utterances a live clip has transcribed (file@offset), including those that came back empty. */
+  private covered = new Set<string>();
+  /** The end of the last clip's text, per speaker (or "*" in pack mode), for LIVE_CLIP_CONTEXT. */
+  private clipContext = new Map<string, string>();
   private inflight = 0;
   private outChain: Promise<void> = Promise.resolve();
   private pendingStarts: number[] = [];
@@ -286,6 +308,11 @@ export class Meeting {
     mkdirSync(this.dir, { recursive: true });
     addRoles(this.usageCarry, manifest.usage?.byRole);
     this.session = this.newSession();
+    if (deps.config.clip && deps.asr.clip) {
+      this.batcher = new ClipBatcher<LiveLine["audio"]>(deps.config.clip, (items) => this.enqueue(items, true), (uid) =>
+        uid === "*" ? [...this.segmenters.values()].some((s) => s.open) : (this.segmenters.get(uid)?.open ?? false),
+      );
+    }
   }
 
   /** Token usage and estimated USD per role, live pass + final pass + summary. */
@@ -443,6 +470,7 @@ export class Meeting {
     this.manifest.endedAt = new Date(this.now()).toISOString();
     this.stopTimers();
     for (const s of this.segmenters.values()) s.flush();
+    this.batcher?.flush();
     this.stopping = (async () => {
       await this.deps.source.stop().catch((e) => this.log("warn", `leaving: ${(e as Error).message}`));
       await this.checkpoint(`stopped (${reason})`).catch((e) => this.log("error", `checkpoint: ${(e as Error).message}`));
@@ -456,6 +484,7 @@ export class Meeting {
     this.stopTimers();
     if (this.manifest.status === "recording") {
       for (const s of this.segmenters.values()) s.flush();
+      this.batcher?.flush();
       await this.checkpoint("service shutdown").catch(() => {});
       await this.deps.source.stop().catch(() => {});
     }
@@ -486,6 +515,7 @@ export class Meeting {
     const tick = setInterval(() => {
       const ms = this.meetingSec() * 1000;
       for (const s of this.segmenters.values()) s.tick(ms);
+      this.batcher?.tick(ms);
     }, 100);
     const cp = setInterval(() => void this.checkpoint("periodic").catch((e) => this.log("error", `checkpoint failed: ${(e as Error).message}`)), this.deps.config.checkpointMs);
     const maxLeft = this.deps.config.maxDurationMs - this.meetingSec() * 1000;
@@ -541,8 +571,13 @@ export class Meeting {
 
   private onSegment(seg: SpeechSegment) {
     const ref = this.storeAudio(seg);
-    this.liveQueue.push({ seg, ref });
     this.pendingStarts.push(seg.startMs / 1000);
+    if (this.batcher) this.batcher.add({ seg, ref }, this.meetingSec() * 1000);
+    else this.enqueue([{ seg, ref }], false);
+  }
+
+  private enqueue(items: LiveItem[], clip: boolean) {
+    this.liveQueue.push({ items, clip });
     this.pumpLive();
   }
 
@@ -567,15 +602,18 @@ export class Meeting {
     while (this.inflight < this.deps.config.liveConcurrency && this.liveQueue.length) {
       const job = this.liveQueue.shift()!;
       this.inflight++;
-      const result = this.transcribeLive(job.seg.pcm).finally(() => {
+      const first = job.items[0]!;
+      const result: Promise<ClipLine[] | null> = (
+        job.clip ? this.transcribeClip(job.items) : this.transcribeLive(first.seg.pcm).then((r) => (r ? [{ items: [first], ...r }] : null))
+      ).finally(() => {
         this.inflight--;
         this.pumpLive();
       });
-      // Requests overlap; lines are added in the order the utterances ended.
+      // Requests overlap; lines are added in the order the utterances (or clips) ended.
       this.outChain = this.outChain.then(async () => {
         const r = await result;
-        this.pendingStarts.shift();
-        if (r) this.addLine(job.seg, job.ref, r.text, r.language);
+        this.pendingStarts.splice(0, job.items.length);
+        for (const l of r ?? []) this.addLine(l.items, l.text, l.language);
       });
     }
   }
@@ -598,8 +636,66 @@ export class Meeting {
     return null;
   }
 
-  private addLine(seg: SpeechSegment, ref: LiveLine["audio"], text: string, language: string | null) {
-    const line: LiveLine = { t: round2(seg.startMs / 1000), end: round2(seg.endMs / 1000), userId: seg.userId, speaker: this.speakerLabel(seg.userId), text, language, audio: ref };
+  /** One clip: every speaker's utterances in one request; a line per speaker who said something. */
+  private async transcribeClip(items: LiveItem[]): Promise<ClipLine[] | null> {
+    const bySpeaker = new Map<string, LiveItem[]>();
+    for (const it of [...items].sort((a, b) => a.seg.startMs - b.seg.startMs)) {
+      const l = bySpeaker.get(it.seg.userId) ?? [];
+      l.push(it);
+      bySpeaker.set(it.seg.userId, l);
+    }
+    const parts = [...bySpeaker].map(([speaker, its]) => ({
+      speaker,
+      utterances: its.map((i) => ({ start: round2(i.seg.startMs / 1000), path: join(this.dir, safeRelPath(i.ref!.file)), offset: i.ref!.offset, bytes: i.ref!.bytes })),
+    }));
+    const ctxKey = this.deps.config.clip?.mode === "pack" ? "*" : parts[0]!.speaker;
+    const context = this.deps.config.clipContext ? this.clipContext.get(ctxKey) : undefined;
+    let r: ClipResult | null = null;
+    for (let attempt = 0; attempt < 2 && !r; attempt++) {
+      try {
+        r = await this.deps.asr.clip!({ parts, ...(context ? { context } : {}) });
+      } catch (e) {
+        if (attempt === 1) {
+          this.liveFailures += items.length;
+          this.manifest.liveFailures = (this.manifest.liveFailures ?? 0) + items.length;
+          this.log("warn", `live transcription of a clip failed (${items.length} utterance(s) kept for the final pass): ${(e as Error).message}`);
+          return null;
+        }
+        await new Promise((res) => setTimeout(res, 1000));
+      }
+    }
+    this.liveFailures = 0;
+    for (const it of items) if (it.ref) this.covered.add(`${it.ref.file}@${it.ref.offset}`);
+    if (this.batcher && r!.budget && Number.isFinite(r!.budget.stretch) && r!.budget.stretch > 0) {
+      if (r!.budget.stretch !== this.batcher.stretch) this.log("info", `free speech-to-text budget at ${Math.round(r!.budget.level * 100)}%: clips now wait ${r!.budget.stretch} times as long`);
+      this.batcher.stretch = r!.budget.stretch;
+    }
+    const out: ClipLine[] = [];
+    for (const p of r!.parts) {
+      const its = bySpeaker.get(p.speaker);
+      const text = p.text?.trim();
+      if (its && text) out.push({ items: its, text, language: p.language });
+    }
+    if (this.deps.config.clipContext) {
+      const all = out.map((l) => l.text).join(" ");
+      if (all) this.clipContext.set(ctxKey, all);
+    }
+    return out;
+  }
+
+  private addLine(items: LiveItem[], text: string, language: string | null) {
+    const seg = items[0]!.seg;
+    const refs = items.map((i) => i.ref).filter((r): r is NonNullable<LiveLine["audio"]> => !!r);
+    const line: LiveLine = {
+      t: round2(Math.min(...items.map((i) => i.seg.startMs)) / 1000),
+      end: round2(Math.max(...items.map((i) => i.seg.endMs)) / 1000),
+      userId: seg.userId,
+      speaker: this.speakerLabel(seg.userId),
+      text,
+      language,
+      audio: items[0]!.ref,
+      ...(refs.length > 1 ? { audioRefs: refs } : {}),
+    };
     if (!this.manifest.speakers[seg.userId]) this.onSpeaker(seg.userId, line.speaker);
     this.lines.push(line);
     try {
@@ -681,7 +777,11 @@ export class Meeting {
    * have no line in the live transcript.
    */
   finalTracks(onlyGaps = false): FinalTrack[] {
-    const heard = new Set(onlyGaps ? this.lines.filter((l) => l.audio).map((l) => `${l.audio!.file}@${l.audio!.offset}`) : []);
+    const heard = new Set<string>();
+    if (onlyGaps) {
+      for (const l of this.lines) for (const r of [l.audio, ...(l.audioRefs ?? [])]) if (r) heard.add(`${r.file}@${r.offset}`);
+      for (const k of this.covered) heard.add(k);
+    }
     const byUser = new Map<string, FinalTrack["utterances"]>();
     for (const f of this.manifest.audioFiles) {
       if (!f.endsWith(".jsonl")) continue;
@@ -905,7 +1005,7 @@ export class Meeting {
       speakers: knownSpeakers(m.speakers),
       lines: this.lines.length,
       live: {
-        pendingUtterances: this.liveQueue.length + this.inflight,
+        pendingUtterances: this.liveQueue.reduce((n, j) => n + j.items.length, 0) + this.inflight + (this.batcher?.pending ?? 0),
         lagSec: oldest === undefined ? 0 : Math.round(this.meetingSec() - oldest),
         transcriptionFailures: this.liveFailures,
         docItems: Object.keys(this.session.state.items).length,

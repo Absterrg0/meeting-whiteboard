@@ -11,6 +11,7 @@ import { serve } from "@hono/node-server";
 import { configFromEnv } from "../agent/index.js";
 import { createApi } from "./api.js";
 import { AsrSupervisor, HttpAsr } from "./asrClient.js";
+import { clipPolicyFromEnv } from "./clipper.js";
 import { DiscordGateway } from "./discord.js";
 import { KeepAlive } from "./keepalive.js";
 import { MeetingManager } from "./manager.js";
@@ -85,6 +86,8 @@ async function main() {
         ASR_THREADS: env.ASR_THREADS ?? "6",
         OMP_NUM_THREADS: env.ASR_THREADS ?? "6",
         ASR_VOCAB_FILE: resolve(env.ASR_VOCAB_FILE ?? "config/vocabulary.txt"),
+        // ASR_BACKEND=groq: the free budget is kept here, so a restart does not forget what was used
+        ASR_GROQ_LEDGER: resolve(env.ASR_GROQ_LEDGER ?? resolve(dataDir, "groq-ledger.json")),
         MALLOC_ARENA_MAX: "2",
       },
     });
@@ -96,6 +99,10 @@ async function main() {
   const gateway = token ? new DiscordGateway({ token, ignoreUserIds: ignore, log }) : null;
   if (gateway) gateway.login().catch((e: Error) => log("error", `discord login failed: ${e.message}`));
   else log("error", "DISCORD_BOT_TOKEN is not set: Kakashi cannot join calls. /health reports not ready and /meetings/start answers 503 until it is set (in the gitignored .env) and the service restarts");
+  const clip = clipPolicyFromEnv(env);
+  const backend = env.ASR_BACKEND?.trim().toLowerCase() === "groq" ? `Groq (${env.ASR_GROQ_MODELS ?? "turbo,large-v3"}, fallback ${env.ASR_FALLBACK ?? "local"})` : "local";
+  log("info", `speech-to-text: ${backend}; live ${clip ? `clips (${clip.mode}, ${clip.waitSec} s wait, ${clip.maxSec} s max${clip.pauseSec !== null ? `, close at a ${clip.pauseSec} s pause` : ""})` : "one request per utterance"}; after the call ${finalAsrMode(env.FINAL_ASR)}`);
+  if (backend !== "local" && !clip) log("warn", "ASR_BACKEND=groq without LIVE_CLIP: one request per utterance uses Groq's free day up in about 3 call-hours; set LIVE_CLIP=pack");
   const policy = policyFromEnv(env);
   if (!policy.guildId) log("warn", "DISCORD_GUILD_ID is not set: any guild Kakashi is in can be recorded");
 
@@ -145,6 +152,8 @@ async function main() {
       sinkAudio: env.SINK_AUDIO !== "0",
       finalAsr: finalAsrMode(env.FINAL_ASR),
       schedule: liveSchedule(env),
+      clip: clipPolicyFromEnv(env),
+      clipContext: ["1", "on", "true"].includes(env.LIVE_CLIP_CONTEXT?.trim().toLowerCase() ?? ""),
     },
   });
 

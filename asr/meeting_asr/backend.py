@@ -1,0 +1,269 @@
+"""
+The speech-to-text backends behind the worker, and clips.
+
+ASR_BACKEND=local (default): the local faster-whisper Engine, as before.
+ASR_BACKEND=groq: `GroqEngine`. Each window goes to Groq's hosted Whisper (meeting_asr.groq):
+first ASR_GROQ_MODELS[0] (whisper-large-v3-turbo), then the next model, which has its own free
+budget, when the first one's is used up (ASR_GROQ_MODELS=turbo,large-v3), then the local engine
+as the last resort (ASR_FALLBACK=local), loaded only when it is first needed.
+
+A clip is several utterances, of one speaker or of several (Node's clip batcher,
+src/voice/clipper.ts). `transcribe_clip` runs Silero VAD on each utterance, puts every speaker's
+speech in one request (each speaker's spans together, 1 s of silence between speakers) and gives
+each speaker their words back by the word timestamps. Groq bills each request as at least 10 s,
+so one request for everyone instead of one per utterance is what makes the free tier last.
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from .engine import Engine, speech_spans
+from .groq import BudgetExhausted, GroqClient, GroqError, RateLedger, pack, prompt_with_context, split_words
+from .presets import LIVE, MIN_SPEECH_SEC, SAMPLE_RATE, Preset
+from .vocab import Vocabulary, strip_leak
+
+log = logging.getLogger("meeting_asr")
+
+# A request carries at most this much audio (Whisper's window is 30 s).
+MAX_REQUEST_SEC = 30.0
+SPEAKER_GAP_SEC = 1.0
+JOIN_GAP_SEC = 0.3
+
+
+def parse_stretch(spec: str) -> List[Tuple[float, float]]:
+    """"0.5:1,0.25:1.5,0:2" -> [(0.5, 1.0), (0.25, 1.5), (0.0, 2.0)]: at or above each budget
+    level, clips wait that many times their usual time."""
+    out = []
+    for item in filter(None, (s.strip() for s in spec.split(","))):
+        lvl, _, f = item.partition(":")
+        out.append((float(lvl), float(f)))
+    return sorted(out, reverse=True) or [(0.0, 1.0)]
+
+
+class GroqEngine(Engine):
+    """Engine's VAD, utterance and final-pass logic, with Groq doing the decoding."""
+
+    def __init__(
+        self,
+        client: GroqClient,
+        vocab: Optional[Vocabulary] = None,
+        models: Sequence[str] = ("turbo",),
+        language: Optional[str] = "en",
+        languages: Sequence[str] = ("en", "hi"),
+        fallback: Optional[Callable[[], Engine]] = None,
+        max_wait: float = 15.0,
+        stretch: Sequence[Tuple[float, float]] = ((0.0, 1.0),),
+    ):
+        self.client = client
+        self.vocab = vocab or Vocabulary()
+        self.models = list(models)
+        self.language = language
+        self.languages = list(languages)
+        self.max_wait = max_wait
+        self.stretch_table = list(stretch)
+        self.model_name = "groq:" + ",".join(self.models) + (",local" if fallback else "")
+        self.load_sec = 0.0
+        self._fallback_factory = fallback
+        self._fallback: Optional[Engine] = None
+        self._fallback_lock = threading.Lock()
+        self.stats: Dict[str, float] = {"requests": 0, "billed_sec": 0.0, "fallbacks": 0}
+        # Silero VAD (replaceable in tests)
+        self.vad = speech_spans
+        # Runs local-model work; the server sets it to its one work queue, so the fallback model
+        # is never used by two threads at once.
+        self.local_runner: Callable[[Callable[[], object]], object] = lambda fn: fn()
+        self.by_model: Dict[str, int] = {}
+
+    # ---------- prompt ----------
+
+    def base_prompt(self) -> Optional[str]:
+        """The vocabulary's prompt line plus its terms: what kept English terms in Latin script and
+        Hindi in Devanagari in the bake-off (Groq has no hotwords)."""
+        base = self.vocab.initial_prompt("") or ""
+        terms = self.vocab.hotwords
+        if terms and self.vocab.prompt:
+            base = f"{base} Terms: {terms}."
+        return base.strip() or None
+
+    # ---------- budget ----------
+
+    def level(self) -> float:
+        """Share of the day's free budget left across the models in the chain, 0 to 1."""
+        if not self.models:
+            return 0.0
+        return sum(self.client.ledger.level(m) for m in self.models) / len(self.models)
+
+    def stretch(self) -> float:
+        lvl = self.level()
+        for at, f in self.stretch_table:
+            if lvl >= at:
+                return f
+        return self.stretch_table[-1][1]
+
+    def budget(self) -> dict:
+        return {"level": round(self.level(), 3), "stretch": self.stretch()}
+
+    # ---------- sending ----------
+
+    def local(self) -> Optional[Engine]:
+        """The local engine, loaded on first use (about 2 GB and half a minute)."""
+        if not self._fallback_factory:
+            return None
+        with self._fallback_lock:
+            if self._fallback is None:
+                log.warning("loading the local engine as the fallback")
+                self._fallback = self._fallback_factory()
+            return self._fallback
+
+    def send(self, audio: np.ndarray, prompt: Optional[str], words: bool = False) -> Tuple[Optional[dict], str]:
+        """One request down the chain of models. Returns (verbose_json, model), or (None, "")
+        when every model's budget is used up or Groq keeps failing."""
+        for model in self.models:
+            try:
+                r = self.client.transcribe(audio, model, self.language, prompt, words=words, max_wait=self.max_wait)
+            except BudgetExhausted as e:
+                log.warning("groq: %s; trying the next backend", e)
+                continue
+            except GroqError as e:
+                if e.status == 400 and prompt:
+                    # most likely the prompt: try once without the carried context
+                    try:
+                        r = self.client.transcribe(audio, model, self.language, self.base_prompt(), words=words, max_wait=self.max_wait)
+                    except (BudgetExhausted, GroqError) as e2:
+                        log.warning("groq: %s", e2)
+                        continue
+                else:
+                    log.warning("groq: %s; trying the next backend", e)
+                    continue
+            self.stats["requests"] += 1
+            self.stats["billed_sec"] += r.billed_sec
+            self.by_model[model] = self.by_model.get(model, 0) + 1
+            return r.body, model
+        return None, ""
+
+    def decode_window(self, audio: np.ndarray, preset: Preset, prompt: Optional[str], timestamps: bool = True):
+        """Engine's hook: one window of at most 30 s, on Groq, else on the local engine."""
+        audio = audio[: SAMPLE_RATE * 30]
+        dur = audio.size / SAMPLE_RATE
+        base = self.base_prompt()
+        # Engine passes the vocabulary prompt (plus carried text); Groq also gets the terms.
+        full = prompt_with_context(base, prompt[len(self.vocab.initial_prompt("") or "") :] if prompt else "")
+        body, _model = self.send(audio, full)
+        if body is None:
+            eng = self.local()
+            if eng is None:
+                raise BudgetExhausted("Groq's free budget is used up and there is no local fallback")
+            self.stats["fallbacks"] += 1
+            return eng.decode_window(audio, preset, prompt, timestamps)
+        lang = _lang(body)
+        if timestamps:
+            segs = [(float(x["start"]), min(float(x["end"]), dur), (x.get("text") or "").strip()) for x in body.get("segments") or []]
+            return lang, 1.0, [x for x in segs if x[2] and x[0] < dur]
+        text = (body.get("text") or "").strip()
+        return lang, 1.0, ([(0.0, dur, text)] if text else [])
+
+    # ---------- clips ----------
+
+    def transcribe_clip(self, parts: List[Tuple[str, List[np.ndarray]]], context: str = "", preset: Preset = LIVE) -> dict:
+        """parts: (speaker, [utterance audio...]). Every speaker's speech in as few requests as
+        fit 30 s (usually one). Returns {"parts": [{speaker, text, language, speech_sec}], ...}."""
+        t0 = time.time()
+        speech: List[Tuple[str, List[np.ndarray]]] = []
+        for key, utts in parts:
+            spans = [u[s:e] for u in utts for s, e in self.vad(u, preset.vad)]
+            if sum(x.size for x in spans) / SAMPLE_RATE >= MIN_SPEECH_SEC:
+                speech.append((key, spans))
+        out: Dict[str, dict] = {k: {"speaker": k, "text": "", "language": None, "speech_sec": 0.0} for k, _u in parts}
+        backends: List[str] = []
+        for group in _groups(speech):
+            audio, layout = pack(group, JOIN_GAP_SEC, SPEAKER_GAP_SEC)
+            prompt = prompt_with_context(self.base_prompt(), context)
+            body, model = self.send(audio, prompt, words=len(layout) > 1)
+            if body is not None:
+                backends.append(model)
+                texts = split_words(body, layout)
+                lang = _lang(body)
+                for key, _spans in group:
+                    out[key]["text"] = f'{out[key]["text"]} {strip_leak(texts.get(key, ""), self.vocab)}'.strip()
+                    out[key]["language"] = lang
+            else:
+                eng = self.local()
+                if eng is None:
+                    raise BudgetExhausted("Groq's free budget is used up and there is no local fallback")
+                self.stats["fallbacks"] += 1
+                backends.append("local")
+                for key, spans in group:
+                    r = self.local_runner(lambda spans=spans: eng.transcribe_utterance(_join(spans), preset))
+                    out[key]["text"] = f'{out[key]["text"]} {r["text"]}'.strip()
+                    out[key]["language"] = r["language"]
+            for key, spans in group:
+                out[key]["speech_sec"] = round(out[key]["speech_sec"] + sum(x.size for x in spans) / SAMPLE_RATE, 2)
+        return {"parts": list(out.values()), "backend": "+".join(backends) or "none", "skipped": not speech, "proc_sec": round(time.time() - t0, 3), "budget": self.budget()}
+
+
+def local_clip(engine: Engine, parts: List[Tuple[str, List[np.ndarray]]], preset: Preset = LIVE) -> dict:
+    """A clip on the local engine: each speaker's utterances joined and transcribed as one."""
+    t0 = time.time()
+    out = []
+    for key, utts in parts:
+        audio = _join(utts)
+        r = engine.transcribe_utterance(audio, preset)
+        out.append({"speaker": key, "text": r["text"], "language": r["language"], "speech_sec": r.get("speech_sec", 0.0)})
+    return {"parts": out, "backend": "local", "skipped": all(not p["text"] for p in out), "proc_sec": round(time.time() - t0, 3), "budget": {"level": 1.0, "stretch": 1.0}}
+
+
+def _join(pieces: List[np.ndarray]) -> np.ndarray:
+    gap = np.zeros(int(JOIN_GAP_SEC * SAMPLE_RATE), dtype=np.float32)
+    out: List[np.ndarray] = []
+    for p in pieces:
+        if out:
+            out.append(gap)
+        out.append(p)
+    return np.concatenate(out) if out else np.zeros(0, dtype=np.float32)
+
+
+def _fit(spans: List[np.ndarray]) -> List[List[np.ndarray]]:
+    """One speaker's spans in pieces of at most 30 s each, join gaps included."""
+    limit = int(MAX_REQUEST_SEC * SAMPLE_RATE)
+    join = int(JOIN_GAP_SEC * SAMPLE_RATE)
+    pieces: List[List[np.ndarray]] = [[]]
+    n = 0
+    for s in spans:
+        for i in range(0, s.size, limit):
+            bit = s[i : i + limit]
+            add = bit.size + (join if pieces[-1] else 0)
+            if pieces[-1] and n + add > limit:
+                pieces.append([])
+                n, add = 0, bit.size
+            pieces[-1].append(bit)
+            n += add
+    return [p for p in pieces if p]
+
+
+def _groups(speech: List[Tuple[str, List[np.ndarray]]]) -> List[List[Tuple[str, List[np.ndarray]]]]:
+    """Speakers grouped into requests of at most 30 s (usually all of them in one)."""
+    groups: List[List[Tuple[str, List[np.ndarray]]]] = []
+    cur: List[Tuple[str, List[np.ndarray]]] = []
+    size = 0.0
+    for key, spans in speech:
+        for piece in _fit(spans):
+            d = (sum(x.size for x in piece) + int(JOIN_GAP_SEC * SAMPLE_RATE) * (len(piece) - 1)) / SAMPLE_RATE
+            # the same speaker twice in one request would come back as one part
+            if cur and (size + SPEAKER_GAP_SEC + d > MAX_REQUEST_SEC or any(k == key for k, _ in cur)):
+                groups.append(cur)
+                cur, size = [], 0.0
+            size += d + (SPEAKER_GAP_SEC if cur else 0.0)
+            cur.append((key, piece))
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _lang(body: dict) -> str:
+    name = (body.get("language") or "").lower()
+    return {"hindi": "hi", "english": "en"}.get(name, name[:2] or "en")

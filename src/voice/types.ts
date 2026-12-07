@@ -23,6 +23,8 @@ export interface LiveLine {
   language: string | null;
   /** Where the utterance's audio is, if it was kept: audio/<userId>/<seq>.pcm + byte range. */
   audio: { file: string; offset: number; bytes: number } | null;
+  /** A line from a live clip (LIVE_CLIP) covers several utterances: all of them, the first being `audio`. */
+  audioRefs?: { file: string; offset: number; bytes: number }[];
 }
 
 /** One utterance's audio, as indexed in audio/<userId>/<seq>.jsonl. */
