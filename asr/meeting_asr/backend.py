@@ -5,7 +5,9 @@ ASR_BACKEND=local (default): the local faster-whisper Engine, as before.
 ASR_BACKEND=groq: `GroqEngine`. Each window goes to Groq's hosted Whisper (meeting_asr.groq):
 first ASR_GROQ_MODELS[0] (whisper-large-v3-turbo), then the next model, which has its own free
 budget, when the first one's is used up (ASR_GROQ_MODELS=turbo,large-v3), then the local engine
-as the last resort (ASR_FALLBACK=local), loaded only when it is first needed.
+as the last resort (ASR_FALLBACK=local), loaded only when it is first needed. With several keys
+(GROQ_API_KEY, GROQ_API_KEY_2, ...: one per Groq account, each with its own free budget), each
+model is tried on every key before the next model: turbo on key 1, turbo on key 2, then large-v3.
 
 A clip is several utterances, of one speaker or of several (Node's clip batcher,
 src/voice/clipper.ts). `transcribe_clip` runs Silero VAD on each utterance, puts every speaker's
@@ -50,7 +52,7 @@ class GroqEngine(Engine):
 
     def __init__(
         self,
-        client: GroqClient,
+        client: "GroqClient | Sequence[GroqClient]",
         vocab: Optional[Vocabulary] = None,
         models: Sequence[str] = ("turbo",),
         language: Optional[str] = "en",
@@ -59,14 +61,17 @@ class GroqEngine(Engine):
         max_wait: float = 15.0,
         stretch: Sequence[Tuple[float, float]] = ((0.0, 1.0),),
     ):
-        self.client = client
+        # One client per Groq key (account); each has its own ledger and budget.
+        self.clients = list(client) if isinstance(client, (list, tuple)) else [client]
+        self.client = self.clients[0]
         self.vocab = vocab or Vocabulary()
         self.models = list(models)
         self.language = language
         self.languages = list(languages)
         self.max_wait = max_wait
         self.stretch_table = list(stretch)
-        self.model_name = "groq:" + ",".join(self.models) + (",local" if fallback else "")
+        keys = f"x{len(self.clients)}" if len(self.clients) > 1 else ""
+        self.model_name = "groq:" + ",".join(self.models) + keys + (",local" if fallback else "")
         self.load_sec = 0.0
         self._fallback_factory = fallback
         self._fallback: Optional[Engine] = None
@@ -93,10 +98,10 @@ class GroqEngine(Engine):
     # ---------- budget ----------
 
     def level(self) -> float:
-        """Share of the day's free budget left across the models in the chain, 0 to 1."""
+        """Share of the day's free budget left across the models and keys in the chain, 0 to 1."""
         if not self.models:
             return 0.0
-        return sum(self.client.ledger.level(m) for m in self.models) / len(self.models)
+        return sum(c.ledger.level(m) for m in self.models for c in self.clients) / (len(self.models) * len(self.clients))
 
     def stretch(self) -> float:
         lvl = self.level()
@@ -123,9 +128,9 @@ class GroqEngine(Engine):
     def send(self, audio: np.ndarray, prompt: Optional[str], words: bool = False) -> Tuple[Optional[dict], str]:
         """One request down the chain of models. Returns (verbose_json, model), or (None, "")
         when every model's budget is used up or Groq keeps failing."""
-        for model in self.models:
+        for model, client in ((m, c) for m in self.models for c in self.clients):
             try:
-                r = self.client.transcribe(audio, model, self.language, prompt, words=words, max_wait=self.max_wait)
+                r = client.transcribe(audio, model, self.language, prompt, words=words, max_wait=self.max_wait)
             except BudgetExhausted as e:
                 log.warning("groq: %s; trying the next backend", e)
                 continue
@@ -133,7 +138,7 @@ class GroqEngine(Engine):
                 if e.status == 400 and prompt:
                     # most likely the prompt: try once without the carried context
                     try:
-                        r = self.client.transcribe(audio, model, self.language, self.base_prompt(), words=words, max_wait=self.max_wait)
+                        r = client.transcribe(audio, model, self.language, self.base_prompt(), words=words, max_wait=self.max_wait)
                     except (BudgetExhausted, GroqError) as e2:
                         log.warning("groq: %s", e2)
                         continue

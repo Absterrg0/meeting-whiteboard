@@ -369,3 +369,32 @@ def test_build_engine_groq_loads_no_model(tmp_path):
     assert eng.stretch_table == [(0.4, 1.0), (0.0, 3.0)]
     eng = build_engine({**env, "ASR_FALLBACK": "local"})
     assert eng._fallback_factory is not None and eng._fallback is None  # loaded only when needed
+
+
+def test_a_second_key_takes_each_model_before_the_next_model(tmp_path):
+    a = FakeClient(tmp_path / "a", exhausted={"turbo", "large-v3"})
+    b = FakeClient(tmp_path / "b", exhausted={"large-v3"})
+    eng = GroqEngine([a, b], models=["turbo", "large-v3"], fallback=None)
+    eng.vad = lambda audio, vad: [(0, audio.size)]
+    r = eng.transcribe_clip([("a", [tone(2)])])
+    assert [c[0] for c in a.calls] == ["turbo"] and [c[0] for c in b.calls] == ["turbo"]
+    assert r["backend"] == "turbo" and eng.model_name == "groq:turbo,large-v3x2"
+    b.exhausted.add("turbo")
+    a.calls.clear(), b.calls.clear()
+    a.exhausted.discard("large-v3")
+    r = eng.transcribe_clip([("a", [tone(2)])])
+    assert [c[0] for c in a.calls] == ["turbo", "large-v3"] and [c[0] for c in b.calls] == ["turbo"]
+    assert r["backend"] == "large-v3"
+
+
+def test_the_server_reads_every_key_with_its_own_budget_file(tmp_path):
+    from meeting_asr.server import groq_clients, groq_keys
+
+    env = {"GROQ_API_KEY": "k1", "GROQ_API_KEY_10": "k10", "GROQ_API_KEY_2": "k2", "GROQ_API_KEY_3": "k1", "GROQ_API_KEY_X": "no"}
+    assert groq_keys(env) == ["k1", "k2", "k10"]
+    cs = groq_clients(env, str(tmp_path / "groq-ledger.json"))
+    assert [c.key for c in cs] == ["k1", "k2", "k10"]
+    paths = [str(c.ledger.path) for c in cs]
+    assert paths[0] == str(tmp_path / "groq-ledger.json") and len(set(paths)) == 3
+    assert str(groq_clients({"GROQ_API_KEY_2": "k2"}, str(tmp_path / "l.json"))[0].ledger.path) == str(tmp_path / "l.json")
+    assert [c.key for c in groq_clients({}, str(tmp_path / "l.json"))] == [""]

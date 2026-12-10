@@ -14,17 +14,20 @@ The ASR worker: HTTP on loopback inside the container. Node starts it (src/voice
 
 Settings come from the environment (see .env.example): ASR_MODEL, ASR_MODEL_DIR, ASR_THREADS,
 ASR_COMPUTE_TYPE, ASR_LANGUAGES, ASR_VOCAB_FILE, ASR_HOST, ASR_PORT, ASR_TOKEN.
-ASR_BACKEND=groq sends the audio to Groq instead (meeting_asr.backend): GROQ_API_KEY,
+ASR_BACKEND=groq sends the audio to Groq instead (meeting_asr.backend): GROQ_API_KEY (and
+GROQ_API_KEY_2, ... for more Groq accounts, each with its own free budget),
 ASR_GROQ_MODELS (turbo,large-v3), ASR_GROQ_LANGUAGE (en), ASR_GROQ_LEDGER (the budget file),
 ASR_GROQ_MAX_WAIT (s a request may wait for the budget), ASR_GROQ_STRETCH (clip wait by budget
 left), ASR_FALLBACK (local: the local model, loaded when Groq cannot take a request; none).
 """
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
 import os
+import re
 import resource
 import sys
 import threading
@@ -232,9 +235,8 @@ def build_engine(env) -> object:
     from .groq import GroqClient, RateLedger
 
     data = env.get("ASR_DATA_ROOT") or os.path.join(os.path.expanduser("~"), ".cache", "meeting_asr")
-    ledger = RateLedger(env.get("ASR_GROQ_LEDGER") or os.path.join(data, "groq-ledger.json"))
     engine = GroqEngine(
-        GroqClient(ledger),
+        groq_clients(env, env.get("ASR_GROQ_LEDGER") or os.path.join(data, "groq-ledger.json")),
         vocab=load_vocabulary(env.get("ASR_VOCAB_FILE")),
         models=[m.strip() for m in env.get("ASR_GROQ_MODELS", "turbo,large-v3").split(",") if m.strip()],
         language=env.get("ASR_GROQ_LANGUAGE", "en").strip() or None,
@@ -243,9 +245,39 @@ def build_engine(env) -> object:
         max_wait=float(env.get("ASR_GROQ_MAX_WAIT", "15")),
         stretch=parse_stretch(env.get("ASR_GROQ_STRETCH", "0.5:1,0.25:1.5,0:2")),
     )
-    if not engine.client.key:
+    if not any(c.key for c in engine.clients):
         log.warning("ASR_BACKEND=groq but GROQ_API_KEY is not set: every request will use the fallback")
+    else:
+        log.info("groq: %d key(s)", len(engine.clients))
     return engine
+
+
+def groq_keys(env) -> list:
+    """GROQ_API_KEY, then GROQ_API_KEY_2, GROQ_API_KEY_3, ... (one per Groq account), in that order."""
+    names = ["GROQ_API_KEY"] + sorted((k for k in env if re.fullmatch(r"GROQ_API_KEY_\d+", k)), key=lambda k: int(k.rsplit("_", 1)[1]))
+    keys = []
+    for name in names:
+        k = (env.get(name) or "").strip()
+        if k and k not in keys:
+            keys.append(k)
+    return keys
+
+
+def groq_clients(env, ledger_path: str) -> list:
+    """A client per key, each with its own budget file. The first key keeps ledger_path, so an
+    existing budget carries over; each other key's file is named after a hash of the key, so
+    reordering the keys keeps every budget with its account."""
+    from .groq import GroqClient, RateLedger
+
+    keys = groq_keys(env)
+    if not keys:
+        return [GroqClient(RateLedger(ledger_path), key="")]
+    stem, ext = os.path.splitext(ledger_path)
+    out = []
+    for i, key in enumerate(keys):
+        path = ledger_path if i == 0 else f"{stem}-{hashlib.sha256(key.encode()).hexdigest()[:10]}{ext or '.json'}"
+        out.append(GroqClient(RateLedger(path), key=key))
+    return out
 
 
 def main() -> None:
