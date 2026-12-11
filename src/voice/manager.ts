@@ -92,16 +92,18 @@ export function validStart(body: unknown, defaultGuildId: string | null = null):
   const requestedBy = b.requestedBy.trim();
   if (b.doc !== undefined && b.doc !== "live" && b.doc !== "off") return 'doc must be "live" or "off"';
   const doc = b.doc === undefined ? {} : { doc: b.doc as DocMode };
+  // Both forms fall back to DISCORD_GUILD_ID, so a caller may send only the channel or only the user.
+  if (b.guildId !== undefined && !id("guildId")) return "guildId must be a Discord ID (a string of digits)";
+  const guildId = id("guildId") ?? defaultGuildId;
+  if (!guildId) return "guildId is required (DISCORD_GUILD_ID is not set)";
   if (b.userId !== undefined) {
     const userId = id("userId");
     if (!userId) return "userId must be a Discord ID (a string of digits)";
-    if (b.guildId !== undefined && !id("guildId")) return "guildId must be a Discord ID (a string of digits)";
-    const guildId = id("guildId") ?? defaultGuildId;
-    if (!guildId) return "guildId is required (DISCORD_GUILD_ID is not set)";
     return { guildId, userId, requestedBy, ...doc };
   }
-  for (const k of ["guildId", "channelId"]) if (!id(k)) return `${k} must be a Discord ID (a string of digits)`;
-  return { guildId: b.guildId as string, channelId: b.channelId as string, requestedBy, ...doc };
+  const channelId = id("channelId");
+  if (!channelId) return "channelId must be a Discord ID (a string of digits)";
+  return { guildId, channelId, requestedBy, ...doc };
 }
 
 export class MeetingManager {

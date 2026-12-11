@@ -51,6 +51,14 @@ describe("start body", () => {
     });
     expect(validStart({ guildId: 123456789012345678, channelId: "2", requestedBy: "3" })).toMatch(/guildId/);
     expect(validStart(null)).toMatch(/JSON object/);
+    // A channel-only start uses the default guild, like a user-only start.
+    expect(validStart({ channelId: "223456789012345678", requestedBy: "x" }, "123456789012345678")).toEqual({
+      guildId: "123456789012345678",
+      channelId: "223456789012345678",
+      requestedBy: "x",
+    });
+    expect(validStart({ channelId: "223456789012345678", requestedBy: "x" })).toMatch(/DISCORD_GUILD_ID is not set/);
+    expect(validStart({ channelId: "nope", requestedBy: "x" }, "123456789012345678")).toMatch(/channelId must be/);
   });
 });
 
