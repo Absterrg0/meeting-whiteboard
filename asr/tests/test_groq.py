@@ -398,3 +398,34 @@ def test_the_server_reads_every_key_with_its_own_budget_file(tmp_path):
     assert paths[0] == str(tmp_path / "groq-ledger.json") and len(set(paths)) == 3
     assert str(groq_clients({"GROQ_API_KEY_2": "k2"}, str(tmp_path / "l.json"))[0].ledger.path) == str(tmp_path / "l.json")
     assert [c.key for c in groq_clients({}, str(tmp_path / "l.json"))] == [""]
+
+
+@pytest.mark.parametrize("route", ["clip", "final"])
+def test_rejected_key_is_not_a_budget_failure(tmp_path, route, caplog):
+    eng, _ = engine(tmp_path, fallback=False)
+    calls = []
+
+    def rejected(audio, model, *args, **kwargs):
+        calls.append(model)
+        raise GroqError("private provider response", 401)
+
+    eng.client.transcribe = rejected
+    with pytest.raises(GroqError, match="Groq rejected") as error:
+        if route == "clip":
+            eng.transcribe_clip([("a", [tone(1)])])
+        else:
+            eng.decode_window(tone(1), None, None)
+    assert error.value.status == 401
+    assert "private provider" not in caplog.text
+    assert calls == ["turbo"]
+
+
+def test_bad_key_does_not_hide_working_account(tmp_path):
+    eng, _ = engine(tmp_path, fallback=False)
+
+    def rejected(*args, **kwargs):
+        raise GroqError("invalid", 401)
+
+    eng.client.transcribe = rejected
+    eng.clients = [eng.client, FakeClient(tmp_path, exhausted=set())]
+    assert eng.send(tone(1), None)[1] == "turbo"

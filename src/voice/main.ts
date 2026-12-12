@@ -9,6 +9,7 @@ import "dotenv/config";
 import { resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { configFromEnv } from "../agent/index.js";
+import { speechCheck, startupBlock } from "./startup.js";
 import { createApi } from "./api.js";
 import { AsrSupervisor, HttpAsr } from "./asrClient.js";
 import { clipPolicyFromEnv } from "./clipper.js";
@@ -159,6 +160,8 @@ async function main() {
   });
 
   const ready = (): string | null => {
+    const storage = startupBlock(env, process.uptime() * 1000);
+    if (storage) return storage;
     if (!gateway) return "DISCORD_BOT_TOKEN is not set";
     if (!gateway.ready) return `Discord is not connected${gateway.lastError ? `: ${gateway.lastError}` : " yet"}`;
     if (supervisor && !supervisor.ready) return `the ASR worker is not ready${supervisor.lastError ? `: ${supervisor.lastError}` : " yet (loading the model)"}`;
@@ -177,6 +180,8 @@ async function main() {
     // A start right after a wake waits for the gateway instead of failing.
     waitLive: async () => {
       if (!gateway) return null;
+      const problem = await speechCheck(env);
+      if (problem) return problem;
       return gateway.ensureLive(30_000).then(
         () => null,
         (e: Error) => e.message,

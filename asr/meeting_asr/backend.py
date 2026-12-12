@@ -127,27 +127,38 @@ class GroqEngine(Engine):
     def send(self, audio: np.ndarray, prompt: Optional[str], words: bool = False) -> Tuple[Optional[dict], str]:
         """One request down the chain of models. Returns (verbose_json, model), or (None, "")
         when every model's budget is used up or Groq keeps failing."""
+        rejected = set()
+        failure = None
         for model, client in ((m, c) for m in self.models for c in self.clients):
+            if client in rejected:
+                continue
             try:
-                r = client.transcribe(audio, model, self.language, prompt, words=words, max_wait=self.max_wait)
-            except BudgetExhausted as e:
-                log.warning("groq: %s; trying the next backend", e)
+                try:
+                    r = client.transcribe(audio, model, self.language, prompt, words=words, max_wait=self.max_wait)
+                except GroqError as e:
+                    if e.status != 400 or not prompt:
+                        raise
+                    r = client.transcribe(audio, model, self.language, self.base_prompt(), words=words, max_wait=self.max_wait)
+            except BudgetExhausted:
+                log.warning("Groq budget unavailable for %s", model)
                 continue
             except GroqError as e:
-                if e.status == 400 and prompt:
-                    # most likely the prompt: try once without the carried context
-                    try:
-                        r = client.transcribe(audio, model, self.language, self.base_prompt(), words=words, max_wait=self.max_wait)
-                    except (BudgetExhausted, GroqError) as e2:
-                        log.warning("groq: %s", e2)
-                        continue
+                # An invalid credential fails for both models. Other accounts can still work.
+                if e.status == 401:
+                    rejected.add(client)
                 else:
-                    log.warning("groq: %s; trying the next backend", e)
-                    continue
+                    failure = GroqError(f"Groq transcription failed (HTTP {e.status})", e.status)
+                log.warning("Groq request failed for %s (HTTP %s)", model, e.status)
+                continue
             self.stats["requests"] += 1
             self.stats["billed_sec"] += r.billed_sec
             self.by_model[model] = self.by_model.get(model, 0) + 1
             return r.body, model
+        if not self._fallback_factory:
+            if len(rejected) == len(self.clients):
+                raise GroqError("Groq rejected the transcription key (HTTP 401). Update Kakashi's Groq key.", 401)
+            if failure:
+                raise failure
         return None, ""
 
     def decode_window(self, audio: np.ndarray, preset: Preset, prompt: Optional[str], timestamps: bool = True):
