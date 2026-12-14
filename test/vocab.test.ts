@@ -12,18 +12,28 @@ import { loadVocabulary, parseVocabularyEnv, parseVocabularyFile, vocabularyProm
 const DEFAULT_FILE = resolve(import.meta.dirname, "..", "config", "vocabulary.txt");
 
 describe("team vocabulary", () => {
-  it("the default file has the team's names, with the forms the first call misheard", () => {
-    const v = parseVocabularyFile(readFileSync(DEFAULT_FILE, "utf8"));
+  it("the default file has the team's people and products, with the forms the 2026-12-14 call misheard", () => {
+    const text = readFileSync(DEFAULT_FILE, "utf8");
+    const v = parseVocabularyFile(text);
     const terms = v.map((e) => e.term);
-    for (const t of ["OpenClaw", "Kurama", "Kakashi", "T3 Code", "Claude Code", "Codex", "Maritime", "hp-2", "hp-3", "hp-4", "hp-5", "KnowIdea", "Discord", "GitHub", "Vercel", "Linear"]) expect(terms).toContain(t);
-    // Most important names first: they must fit Whisper's hotword cap (about 300 characters).
-    expect(terms.slice(0, 16).join(", ").length).toBeLessThan(300);
+    const people = ["Parv", "Gurneesh", "Brian"];
+    for (const t of [...people, "Knowy", "KnowIdea", "Kurama", "Kakashi", "MCP", "OpenClaw", "T3 Code", "Claude Code", "Codex", "Discord", "GitHub", "Vercel", "Linear"]) expect(terms).toContain(t);
+    // People and products first: they must fit Whisper's hotword cap (about 300 characters).
+    const first = terms.slice(0, 16);
+    expect(first.join(", ").length).toBeLessThan(300);
+    for (const t of [...people, "Knowy", "KnowIdea", "Kurama", "Kakashi"]) expect(first).toContain(t);
+    // Groq gets only the prompt line, so it must name the people and the products they discuss.
+    const prompt = text.split("\n").find((l) => l.startsWith("prompt:"))!;
+    for (const t of [...people, "Knowy", "Kurama", "Kakashi"]) expect(prompt).toContain(t);
     const heard = (t: string) => v.find((e) => e.term === t)!.heard;
+    expect(heard("Knowy")).toContain("Novi");
+    expect(heard("Gurneesh")).toContain("Garnish");
+    expect(heard("MCP")).toContain("NSE");
+    expect(heard("Kakashi")).toContain("Pekashi");
     expect(heard("OpenClaw")).toContain("open-claw");
     expect(heard("Claude Code")).toContain("cloud code");
     expect(heard("Codex")).toContain("codec");
     expect(heard("T3 Code")).toContain("T3 codes");
-    expect(heard("hp-2")).toContain("HP2");
   });
 
   it("VOCAB adds entries ahead of the file; the same term merges its misheard forms", () => {
