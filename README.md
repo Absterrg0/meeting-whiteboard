@@ -33,8 +33,10 @@ A sidebar holds the **Activity** feed (each change in plain words, with the quot
 ```bash
 pnpm dev                                    # server + Vite dev server with hot reload
 pnpm replay transcripts/adv-flipflop.jsonl  # headless run: prints each change, writes out/<run>/design-doc.md, state.json, events.jsonl
-pnpm eval --runs 2                          # replays every meeting with expected outcomes, grades, reports stability across runs
+pnpm eval --runs 2                          # replays every meeting with expected outcomes, grades, reports stability across runs (calls the model)
 pnpm test                                   # unit tests, no network
+pnpm typecheck                              # server and web types
+(cd asr && python -m pytest)                # speech worker tests, no model or network
 ```
 
 **Models.** Any Anthropic or OpenAI model, set as `<provider>/<model>`:
