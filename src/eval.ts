@@ -185,7 +185,7 @@ async function judge(
     instructions: JUDGE_SYSTEM,
     prompt: user,
     output: Output.object({ schema: JudgeOutput }),
-    providerOptions: providerOptions(JUDGE_MODEL, "low"),
+    providerOptions: providerOptions(JUDGE_MODEL, "low", { cache: false }),
     maxOutputTokens: 16000,
   });
   const usage = emptyUsage();

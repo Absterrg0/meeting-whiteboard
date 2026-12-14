@@ -1,0 +1,2603 @@
+[
+ {
+  "setup": "groq-large-v3-hi-vocab",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 19,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.2047,
+   "wer_translit": 0.1736,
+   "wer_key": 0.0905,
+   "cer": 0.197,
+   "cer_translit": 0.1012,
+   "cer_hindi": 0.3072,
+   "lost": [
+    "priya-blocker-admin",
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "live",
+   "requests": 25,
+   "requests_per_call_hour": 249.0,
+   "speech_sec": 310.2,
+   "billed_sec": 389.7,
+   "billed_per_call_hour": 3881.9,
+   "latency": {
+    "p50": 0.48,
+    "p90": 0.86,
+    "max": 3.24,
+    "mean": 0.633
+   },
+   "lag_end_of_clip": {
+    "p50": 1.39,
+    "p90": 27.23,
+    "max": 28.85
+   },
+   "lag_first_speech": {
+    "p50": 27.02,
+    "p90": 30.53,
+    "max": 33.66
+   },
+   "turn_policy_requests": 33,
+   "retries": 0,
+   "paced_sec": 48.3
+  },
+  "final": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.1855,
+   "wer_translit": 0.1513,
+   "wer_key": 0.0742,
+   "cer": 0.1765,
+   "cer_translit": 0.0802,
+   "cer_hindi": 0.2901,
+   "lost": [
+    "priya-blocker-admin"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 354.0,
+   "billed_sec": 354.0,
+   "max_mb": 1.44,
+   "latency_sum": 8.12,
+   "latency_max": 2.02,
+   "wall_sec": 10.0,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi-vocab",
+  "call": "m2-planning",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 21,
+   "facts": 22,
+   "terms_kept": 55,
+   "terms_said": 57,
+   "wer": 0.1623,
+   "wer_translit": 0.144,
+   "wer_key": 0.0974,
+   "cer": 0.1537,
+   "cer_translit": 0.0969,
+   "cer_hindi": 0.2203,
+   "lost": [
+    "sneha-checklist-11"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "live",
+   "requests": 38,
+   "requests_per_call_hour": 249.4,
+   "speech_sec": 470.1,
+   "billed_sec": 574.9,
+   "billed_per_call_hour": 3773.4,
+   "latency": {
+    "p50": 0.48,
+    "p90": 0.69,
+    "max": 0.8,
+    "mean": 0.491
+   },
+   "lag_end_of_clip": {
+    "p50": 2.68,
+    "p90": 25.81,
+    "max": 28.76
+   },
+   "lag_first_speech": {
+    "p50": 27.58,
+    "p90": 30.97,
+    "max": 33.74
+   },
+   "turn_policy_requests": 50,
+   "retries": 0,
+   "paced_sec": 102.4
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 22,
+   "terms_kept": 53,
+   "terms_said": 57,
+   "wer": 0.2809,
+   "wer_translit": 0.2637,
+   "wer_key": 0.2241,
+   "cer": 0.2535,
+   "cer_translit": 0.2033,
+   "cer_hindi": 0.3058,
+   "lost": [
+    "devanagari-first",
+    "rohan-18-dec",
+    "sneha-checklist-11"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "final",
+   "requests": 4,
+   "audio_sent_sec": 542.1,
+   "billed_sec": 542.1,
+   "max_mb": 4.39,
+   "latency_sum": 9.3,
+   "latency_max": 2.63,
+   "wall_sec": 27.6,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi-vocab",
+  "call": "m3-customer",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.1305,
+   "wer_translit": 0.1272,
+   "wer_key": 0.1086,
+   "cer": 0.1121,
+   "cer_translit": 0.0968,
+   "cer_hindi": 2.3,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "live",
+   "requests": 32,
+   "requests_per_call_hour": 240.3,
+   "speech_sec": 410.3,
+   "billed_sec": 463.5,
+   "billed_per_call_hour": 3480.8,
+   "latency": {
+    "p50": 0.42,
+    "p90": 0.94,
+    "max": 1.16,
+    "mean": 0.507
+   },
+   "lag_end_of_clip": {
+    "p50": 5.83,
+    "p90": 23.04,
+    "max": 26.54
+   },
+   "lag_first_speech": {
+    "p50": 27.62,
+    "p90": 30.26,
+    "max": 33.19
+   },
+   "turn_policy_requests": 40,
+   "retries": 0,
+   "paced_sec": 58.5
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.0713,
+   "wer_translit": 0.0691,
+   "wer_key": 0.0537,
+   "cer": 0.0584,
+   "cer_translit": 0.0539,
+   "cer_hindi": 0.4167,
+   "lost": []
+  },
+  "final_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "final",
+   "requests": 3,
+   "audio_sent_sec": 472.1,
+   "billed_sec": 472.1,
+   "max_mb": 3.08,
+   "latency_sum": 7.06,
+   "latency_max": 3.89,
+   "wall_sec": 8.8,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi-vocab",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 30,
+   "facts": 37,
+   "terms_kept": 87,
+   "terms_said": 91,
+   "wer": 0.1925,
+   "wer_translit": 0.1751,
+   "wer_key": 0.1204,
+   "cer": 0.1764,
+   "cer_translit": 0.1134,
+   "cer_hindi": 0.2358,
+   "lost": [
+    "steal-25",
+    "kabir-large-v3-11",
+    "checkpoint-2min",
+    "rohan-password-14",
+    "final-decision",
+    "kabir-gaps-16",
+    "sneha-checklist"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "live",
+   "requests": 116,
+   "requests_per_call_hour": 246.7,
+   "speech_sec": 1461.9,
+   "billed_sec": 1741.0,
+   "billed_per_call_hour": 3702.8,
+   "latency": {
+    "p50": 0.47,
+    "p90": 0.71,
+    "max": 1.26,
+    "mean": 0.51
+   },
+   "lag_end_of_clip": {
+    "p50": 13.31,
+    "p90": 25.11,
+    "max": 29.25
+   },
+   "lag_first_speech": {
+    "p50": 27.09,
+    "p90": 29.72,
+    "max": 37.1
+   },
+   "turn_policy_requests": 146,
+   "retries": 3,
+   "paced_sec": 2684.1
+  },
+  "final": {
+   "facts_kept": 28,
+   "facts": 37,
+   "terms_kept": 83,
+   "terms_said": 91,
+   "wer": 0.2709,
+   "wer_translit": 0.2563,
+   "wer_key": 0.2118,
+   "cer": 0.2437,
+   "cer_translit": 0.1959,
+   "cer_hindi": 0.2932,
+   "lost": [
+    "kabir-large-v3-11",
+    "rohan-badge-10",
+    "checkpoint-2min",
+    "rohan-password-14",
+    "opus-64",
+    "segmenter-800",
+    "priya-migration-18",
+    "kabir-gaps-16",
+    "sneha-checklist"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-large-v3",
+   "model": "whisper-large-v3",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 1658.7,
+   "billed_sec": 1658.7,
+   "max_mb": 8.98,
+   "latency_sum": 14.96,
+   "latency_max": 4.85,
+   "wall_sec": 71.1,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-en-svcfinal",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1721,
+   "wer_translit": 0.1306,
+   "wer_key": 0.0801,
+   "cer": 0.1321,
+   "cer_translit": 0.0655,
+   "cer_hindi": 0.1875,
+   "lost": [
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "final_timing": {
+   "call": "m1-standup",
+   "mode": "service final pass on VAD utterances",
+   "wall_sec": 114.0,
+   "lines": 34
+  }
+ },
+ {
+  "setup": "groq-turbo-en-svcfinal",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 35,
+   "facts": 37,
+   "terms_kept": 87,
+   "terms_said": 91,
+   "wer": 0.1504,
+   "wer_translit": 0.1391,
+   "wer_key": 0.11,
+   "cer": 0.1132,
+   "cer_translit": 0.0918,
+   "cer_hindi": 0.099,
+   "lost": [
+    "peak-21",
+    "lag-24"
+   ]
+  },
+  "final_timing": {
+   "call": "m4-technical",
+   "mode": "service final pass on VAD utterances",
+   "wall_sec": 2601.2,
+   "lines": 166
+  },
+  "notes": {
+   "passed": 15,
+   "checks": 15,
+   "failed": [],
+   "cost_usd": 0.065338,
+   "tokens": 18701
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 21,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1929,
+   "wer_translit": 0.1721,
+   "wer_key": 0.135,
+   "cer": 0.1472,
+   "cer_translit": 0.1033,
+   "cer_hindi": 0.204,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "live",
+   "requests": 25,
+   "requests_per_call_hour": 249.0,
+   "speech_sec": 310.2,
+   "billed_sec": 389.7,
+   "billed_per_call_hour": 3881.9,
+   "latency": {
+    "p50": 0.33,
+    "p90": 0.47,
+    "max": 0.58,
+    "mean": 0.35
+   },
+   "lag_end_of_clip": {
+    "p50": 0.99,
+    "p90": 27.2,
+    "max": 28.86
+   },
+   "lag_first_speech": {
+    "p50": 26.72,
+    "p90": 30.33,
+    "max": 31.73
+   },
+   "turn_policy_requests": 33,
+   "retries": 0,
+   "paced_sec": 53.5,
+   "lag_per_segment": {
+    "p50": 15.82,
+    "p90": 28.08,
+    "mean": 15.42
+   },
+   "lag_per_speech_sec": {
+    "p50": 16.28,
+    "p90": 28.87,
+    "mean": 16.08
+   },
+   "clip_sec": 30.0
+  },
+  "final": {
+   "facts_kept": 21,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1513,
+   "wer_translit": 0.1128,
+   "wer_key": 0.0712,
+   "cer": 0.1163,
+   "cer_translit": 0.0609,
+   "cer_hindi": 0.158,
+   "lost": []
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 354.0,
+   "billed_sec": 354.0,
+   "max_mb": 1.44,
+   "latency_sum": 3.6,
+   "latency_max": 1.03,
+   "wall_sec": 11.7,
+   "retries": 0,
+   "paced_sec": 6.2
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab",
+  "call": "m2-planning",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 56,
+   "terms_said": 57,
+   "wer": 0.1197,
+   "wer_translit": 0.1045,
+   "wer_key": 0.0811,
+   "cer": 0.0948,
+   "cer_translit": 0.0701,
+   "cer_hindi": 0.0881,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "live",
+   "requests": 38,
+   "requests_per_call_hour": 249.4,
+   "speech_sec": 470.1,
+   "billed_sec": 574.9,
+   "billed_per_call_hour": 3773.4,
+   "latency": {
+    "p50": 0.34,
+    "p90": 0.41,
+    "max": 0.55,
+    "mean": 0.341
+   },
+   "lag_end_of_clip": {
+    "p50": 2.41,
+    "p90": 25.73,
+    "max": 28.7
+   },
+   "lag_first_speech": {
+    "p50": 27.37,
+    "p90": 30.8,
+    "max": 33.39
+   },
+   "turn_policy_requests": 50,
+   "retries": 0,
+   "paced_sec": 108.1,
+   "lag_per_segment": {
+    "p50": 20.47,
+    "p90": 28.76,
+    "mean": 17.09
+   },
+   "lag_per_speech_sec": {
+    "p50": 21.31,
+    "p90": 29.31,
+    "mean": 18.09
+   },
+   "clip_sec": 30.0
+  },
+  "final": {
+   "facts_kept": 21,
+   "facts": 22,
+   "terms_kept": 54,
+   "terms_said": 57,
+   "wer": 0.2099,
+   "wer_translit": 0.1937,
+   "wer_key": 0.1724,
+   "cer": 0.1589,
+   "cer_translit": 0.1414,
+   "cer_hindi": 0.2147,
+   "lost": [
+    "devanagari-first"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "final",
+   "requests": 4,
+   "audio_sent_sec": 542.1,
+   "billed_sec": 542.1,
+   "max_mb": 4.39,
+   "latency_sum": 3.52,
+   "latency_max": 0.91,
+   "wall_sec": 21.5,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab",
+  "call": "m3-customer",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0603,
+   "wer_translit": 0.0548,
+   "wer_key": 0.0439,
+   "cer": 0.044,
+   "cer_translit": 0.0419,
+   "cer_hindi": 0.1417,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "live",
+   "requests": 32,
+   "requests_per_call_hour": 240.3,
+   "speech_sec": 410.3,
+   "billed_sec": 463.5,
+   "billed_per_call_hour": 3480.8,
+   "latency": {
+    "p50": 0.33,
+    "p90": 0.37,
+    "max": 0.41,
+    "mean": 0.319
+   },
+   "lag_end_of_clip": {
+    "p50": 5.7,
+    "p90": 22.91,
+    "max": 26.52
+   },
+   "lag_first_speech": {
+    "p50": 27.23,
+    "p90": 30.18,
+    "max": 32.61
+   },
+   "turn_policy_requests": 40,
+   "retries": 0,
+   "paced_sec": 293.8,
+   "lag_per_segment": {
+    "p50": 20.31,
+    "p90": 28.48,
+    "mean": 17.34
+   },
+   "lag_per_speech_sec": {
+    "p50": 20.69,
+    "p90": 28.67,
+    "mean": 18.52
+   },
+   "clip_sec": 30.0
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0866,
+   "wer_translit": 0.0757,
+   "wer_key": 0.0482,
+   "cer": 0.072,
+   "cer_translit": 0.0541,
+   "cer_hindi": 1.0,
+   "lost": []
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "final",
+   "requests": 3,
+   "audio_sent_sec": 472.1,
+   "billed_sec": 472.1,
+   "max_mb": 3.08,
+   "latency_sum": 2.54,
+   "latency_max": 0.99,
+   "wall_sec": 4.3,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 35,
+   "facts": 37,
+   "terms_kept": 85,
+   "terms_said": 91,
+   "wer": 0.1561,
+   "wer_translit": 0.1422,
+   "wer_key": 0.11,
+   "cer": 0.117,
+   "cer_translit": 0.0911,
+   "cer_hindi": 0.1086,
+   "lost": [
+    "peak-21",
+    "lag-24"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "live",
+   "requests": 116,
+   "requests_per_call_hour": 246.7,
+   "speech_sec": 1461.9,
+   "billed_sec": 1741.0,
+   "billed_per_call_hour": 3702.8,
+   "latency": {
+    "p50": 0.35,
+    "p90": 0.43,
+    "max": 0.59,
+    "mean": 0.354
+   },
+   "lag_end_of_clip": {
+    "p50": 13.04,
+    "p90": 25.07,
+    "max": 29.09
+   },
+   "lag_first_speech": {
+    "p50": 26.92,
+    "p90": 29.58,
+    "max": 36.61
+   },
+   "turn_policy_requests": 146,
+   "retries": 0,
+   "paced_sec": 322.8,
+   "lag_per_segment": {
+    "p50": 20.57,
+    "p90": 28.36,
+    "mean": 17.55
+   },
+   "lag_per_speech_sec": {
+    "p50": 21.1,
+    "p90": 29.24,
+    "mean": 18.71
+   },
+   "clip_sec": 30.0
+  },
+  "final": {
+   "facts_kept": 33,
+   "facts": 37,
+   "terms_kept": 82,
+   "terms_said": 91,
+   "wer": 0.2225,
+   "wer_translit": 0.2114,
+   "wer_key": 0.1824,
+   "cer": 0.1764,
+   "cer_translit": 0.1563,
+   "cer_hindi": 0.2138,
+   "lost": [
+    "peak-21",
+    "lag-24",
+    "steal-25",
+    "wake-8-10"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 1658.7,
+   "billed_sec": 1658.7,
+   "max_mb": 8.98,
+   "latency_sum": 6.15,
+   "latency_max": 1.61,
+   "wall_sec": 74.6,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip10",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1736,
+   "wer_translit": 0.138,
+   "wer_key": 0.0875,
+   "cer": 0.1417,
+   "cer_translit": 0.0747,
+   "cer_hindi": 0.2028,
+   "lost": [
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "live",
+   "requests": 48,
+   "requests_per_call_hour": 478.1,
+   "speech_sec": 310.2,
+   "billed_sec": 508.0,
+   "billed_per_call_hour": 5059.8,
+   "latency": {
+    "p50": 0.34,
+    "p90": 0.38,
+    "max": 0.48,
+    "mean": 0.332
+   },
+   "lag_end_of_clip": {
+    "p50": 0.87,
+    "p90": 7.21,
+    "max": 8.9
+   },
+   "lag_first_speech": {
+    "p50": 5.13,
+    "p90": 9.58,
+    "max": 10.14
+   },
+   "lag_per_segment": {
+    "p50": 3.95,
+    "p90": 8.92,
+    "mean": 4.21
+   },
+   "lag_per_speech_sec": {
+    "p50": 5.75,
+    "p90": 9.95,
+    "mean": 5.91
+   },
+   "clip_sec": 10.0,
+   "turn_policy_requests": 33,
+   "retries": 2,
+   "paced_sec": 298.2
+  },
+  "notes": {
+   "passed": 11,
+   "checks": 11,
+   "failed": [],
+   "cost_usd": 0.043494,
+   "tokens": 10139
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip10",
+  "call": "m2-planning",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 56,
+   "terms_said": 57,
+   "wer": 0.1379,
+   "wer_translit": 0.1156,
+   "wer_key": 0.0852,
+   "cer": 0.104,
+   "cer_translit": 0.0734,
+   "cer_hindi": 0.1095,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "live",
+   "requests": 74,
+   "requests_per_call_hour": 485.7,
+   "speech_sec": 470.1,
+   "billed_sec": 744.2,
+   "billed_per_call_hour": 4884.7,
+   "latency": {
+    "p50": 0.32,
+    "p90": 0.36,
+    "max": 0.72,
+    "mean": 0.321
+   },
+   "lag_end_of_clip": {
+    "p50": 0.87,
+    "p90": 6.0,
+    "max": 8.77
+   },
+   "lag_first_speech": {
+    "p50": 5.65,
+    "p90": 9.31,
+    "max": 10.87
+   },
+   "lag_per_segment": {
+    "p50": 3.65,
+    "p90": 8.46,
+    "mean": 4.03
+   },
+   "lag_per_speech_sec": {
+    "p50": 5.3,
+    "p90": 9.29,
+    "mean": 5.23
+   },
+   "clip_sec": 10.0,
+   "turn_policy_requests": 50,
+   "retries": 0,
+   "paced_sec": 2214.4
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.041424,
+   "tokens": 10836
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip10",
+  "call": "m3-customer",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0592,
+   "wer_translit": 0.0581,
+   "wer_key": 0.0428,
+   "cer": 0.0419,
+   "cer_translit": 0.0419,
+   "cer_hindi": 0.0417,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "live",
+   "requests": 62,
+   "requests_per_call_hour": 465.6,
+   "speech_sec": 410.3,
+   "billed_sec": 625.0,
+   "billed_per_call_hour": 4693.6,
+   "latency": {
+    "p50": 0.31,
+    "p90": 0.35,
+    "max": 0.42,
+    "mean": 0.301
+   },
+   "lag_end_of_clip": {
+    "p50": 0.84,
+    "p90": 4.93,
+    "max": 8.44
+   },
+   "lag_first_speech": {
+    "p50": 4.96,
+    "p90": 9.21,
+    "max": 10.13
+   },
+   "lag_per_segment": {
+    "p50": 3.34,
+    "p90": 8.53,
+    "mean": 3.82
+   },
+   "lag_per_speech_sec": {
+    "p50": 4.97,
+    "p90": 9.26,
+    "mean": 5.05
+   },
+   "clip_sec": 10.0,
+   "turn_policy_requests": 40,
+   "retries": 0,
+   "paced_sec": 485.4
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.029384,
+   "tokens": 8692
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip10",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 36,
+   "facts": 37,
+   "terms_kept": 84,
+   "terms_said": 91,
+   "wer": 0.1612,
+   "wer_translit": 0.1495,
+   "wer_key": 0.1166,
+   "cer": 0.1198,
+   "cer_translit": 0.094,
+   "cer_hindi": 0.1104,
+   "lost": [
+    "peak-21"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "live",
+   "requests": 214,
+   "requests_per_call_hour": 455.1,
+   "speech_sec": 1461.9,
+   "billed_sec": 2226.6,
+   "billed_per_call_hour": 4735.6,
+   "latency": {
+    "p50": 0.34,
+    "p90": 0.39,
+    "max": 0.5,
+    "mean": 0.334
+   },
+   "lag_end_of_clip": {
+    "p50": 0.94,
+    "p90": 6.35,
+    "max": 9.41
+   },
+   "lag_first_speech": {
+    "p50": 5.26,
+    "p90": 9.27,
+    "max": 14.91
+   },
+   "lag_per_segment": {
+    "p50": 3.87,
+    "p90": 8.91,
+    "mean": 4.16
+   },
+   "lag_per_speech_sec": {
+    "p50": 5.59,
+    "p90": 9.39,
+    "mean": 5.8
+   },
+   "clip_sec": 10.0,
+   "turn_policy_requests": 146,
+   "retries": 0,
+   "paced_sec": 960.6
+  },
+  "notes": {
+   "passed": 15,
+   "checks": 15,
+   "failed": [],
+   "cost_usd": 0.074196,
+   "tokens": 20114
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip20",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 21,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1469,
+   "wer_translit": 0.1217,
+   "wer_key": 0.0816,
+   "cer": 0.1118,
+   "cer_translit": 0.0675,
+   "cer_hindi": 0.1445,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "live",
+   "requests": 34,
+   "requests_per_call_hour": 338.6,
+   "speech_sec": 310.2,
+   "billed_sec": 425.7,
+   "billed_per_call_hour": 4240.2,
+   "latency": {
+    "p50": 0.35,
+    "p90": 0.43,
+    "max": 0.59,
+    "mean": 0.362
+   },
+   "lag_end_of_clip": {
+    "p50": 1.03,
+    "p90": 17.47,
+    "max": 18.89
+   },
+   "lag_first_speech": {
+    "p50": 16.3,
+    "p90": 19.33,
+    "max": 21.86
+   },
+   "lag_per_segment": {
+    "p50": 10.05,
+    "p90": 18.48,
+    "mean": 9.78
+   },
+   "lag_per_speech_sec": {
+    "p50": 10.31,
+    "p90": 18.64,
+    "mean": 10.45
+   },
+   "clip_sec": 20.0,
+   "turn_policy_requests": 33,
+   "retries": 0,
+   "paced_sec": 1966.3
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip20",
+  "call": "m2-planning",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 55,
+   "terms_said": 57,
+   "wer": 0.1247,
+   "wer_translit": 0.1034,
+   "wer_key": 0.0822,
+   "cer": 0.094,
+   "cer_translit": 0.0691,
+   "cer_hindi": 0.086,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "live",
+   "requests": 49,
+   "requests_per_call_hour": 321.6,
+   "speech_sec": 470.1,
+   "billed_sec": 586.9,
+   "billed_per_call_hour": 3852.6,
+   "latency": {
+    "p50": 0.36,
+    "p90": 0.43,
+    "max": 0.51,
+    "mean": 0.366
+   },
+   "lag_end_of_clip": {
+    "p50": 8.1,
+    "p90": 15.76,
+    "max": 18.8
+   },
+   "lag_first_speech": {
+    "p50": 16.81,
+    "p90": 19.24,
+    "max": 22.66
+   },
+   "lag_per_segment": {
+    "p50": 12.62,
+    "p90": 18.8,
+    "mean": 11.38
+   },
+   "lag_per_speech_sec": {
+    "p50": 13.62,
+    "p90": 19.33,
+    "mean": 12.68
+   },
+   "clip_sec": 20.0,
+   "turn_policy_requests": 50,
+   "retries": 0,
+   "paced_sec": 220.4
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip20",
+  "call": "m3-customer",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0548,
+   "wer_translit": 0.0526,
+   "wer_key": 0.0395,
+   "cer": 0.0409,
+   "cer_translit": 0.0406,
+   "cer_hindi": 0.05,
+   "lost": []
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "live",
+   "requests": 40,
+   "requests_per_call_hour": 300.4,
+   "speech_sec": 410.3,
+   "billed_sec": 489.3,
+   "billed_per_call_hour": 3674.3,
+   "latency": {
+    "p50": 0.36,
+    "p90": 0.4,
+    "max": 0.55,
+    "mean": 0.358
+   },
+   "lag_end_of_clip": {
+    "p50": 6.51,
+    "p90": 14.04,
+    "max": 16.69
+   },
+   "lag_first_speech": {
+    "p50": 17.52,
+    "p90": 19.67,
+    "max": 24.17
+   },
+   "lag_per_segment": {
+    "p50": 12.61,
+    "p90": 19.32,
+    "mean": 11.57
+   },
+   "lag_per_speech_sec": {
+    "p50": 12.97,
+    "p90": 19.31,
+    "mean": 12.23
+   },
+   "clip_sec": 20.0,
+   "turn_policy_requests": 40,
+   "retries": 0,
+   "paced_sec": 170.5
+  }
+ },
+ {
+  "setup": "groq-turbo-en-vocab-clip20",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "live": {
+   "facts_kept": 35,
+   "facts": 37,
+   "terms_kept": 86,
+   "terms_said": 91,
+   "wer": 0.1631,
+   "wer_translit": 0.1495,
+   "wer_key": 0.1154,
+   "cer": 0.121,
+   "cer_translit": 0.0932,
+   "cer_hindi": 0.112,
+   "lost": [
+    "peak-21",
+    "lag-24"
+   ]
+  },
+  "live_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "en",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "live",
+   "requests": 145,
+   "requests_per_call_hour": 308.4,
+   "speech_sec": 1461.9,
+   "billed_sec": 1817.3,
+   "billed_per_call_hour": 3865.1,
+   "latency": {
+    "p50": 0.35,
+    "p90": 0.42,
+    "max": 0.62,
+    "mean": 0.35
+   },
+   "lag_end_of_clip": {
+    "p50": 7.51,
+    "p90": 15.62,
+    "max": 19.35
+   },
+   "lag_first_speech": {
+    "p50": 16.84,
+    "p90": 19.79,
+    "max": 25.13
+   },
+   "lag_per_segment": {
+    "p50": 12.56,
+    "p90": 19.07,
+    "mean": 11.4
+   },
+   "lag_per_speech_sec": {
+    "p50": 13.26,
+    "p90": 19.33,
+    "mean": 12.24
+   },
+   "clip_sec": 20.0,
+   "turn_policy_requests": 146,
+   "retries": 0,
+   "paced_sec": 486.9
+  }
+ },
+ {
+  "setup": "groq-turbo-hi-vocab",
+  "call": "m1-standup",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 21,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1573,
+   "wer_translit": 0.1128,
+   "wer_key": 0.0682,
+   "cer": 0.1245,
+   "cer_translit": 0.058,
+   "cer_hindi": 0.1781,
+   "lost": []
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m1-standup",
+   "audioSec": 361.4,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 354.0,
+   "billed_sec": 354.0,
+   "max_mb": 1.44,
+   "latency_sum": 3.85,
+   "latency_max": 1.0,
+   "wall_sec": 12.5,
+   "retries": 0,
+   "paced_sec": 6.5
+  }
+ },
+ {
+  "setup": "groq-turbo-hi-vocab",
+  "call": "m2-planning",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 21,
+   "facts": 22,
+   "terms_kept": 54,
+   "terms_said": 57,
+   "wer": 0.2272,
+   "wer_translit": 0.214,
+   "wer_key": 0.1897,
+   "cer": 0.1819,
+   "cer_translit": 0.161,
+   "cer_hindi": 0.2506,
+   "lost": [
+    "devanagari-first"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m2-planning",
+   "audioSec": 548.4,
+   "mode": "final",
+   "requests": 4,
+   "audio_sent_sec": 542.1,
+   "billed_sec": 542.1,
+   "max_mb": 4.39,
+   "latency_sum": 3.57,
+   "latency_max": 0.97,
+   "wall_sec": 5.6,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-hi-vocab",
+  "call": "m3-customer",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.0943,
+   "wer_translit": 0.0844,
+   "wer_key": 0.0625,
+   "cer": 0.0754,
+   "cer_translit": 0.0631,
+   "cer_hindi": 1.0,
+   "lost": []
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m3-customer",
+   "audioSec": 479.4,
+   "mode": "final",
+   "requests": 3,
+   "audio_sent_sec": 472.1,
+   "billed_sec": 472.1,
+   "max_mb": 3.08,
+   "latency_sum": 3.0,
+   "latency_max": 1.24,
+   "wall_sec": 4.6,
+   "retries": 0,
+   "paced_sec": 0.0
+  }
+ },
+ {
+  "setup": "groq-turbo-hi-vocab",
+  "call": "m4-technical",
+  "final_asr": "groq batch",
+  "final": {
+   "facts_kept": 34,
+   "facts": 37,
+   "terms_kept": 80,
+   "terms_said": 91,
+   "wer": 0.2383,
+   "wer_translit": 0.2291,
+   "wer_key": 0.1982,
+   "cer": 0.1911,
+   "cer_translit": 0.1722,
+   "cer_hindi": 0.2397,
+   "lost": [
+    "steal-25",
+    "wake-8-10",
+    "checkpoint-2min"
+   ]
+  },
+  "final_timing": {
+   "candidate": "groq-turbo",
+   "model": "whisper-large-v3-turbo",
+   "language": "hi",
+   "prompt": "vocab",
+   "call": "m4-technical",
+   "audioSec": 1692.7,
+   "mode": "final",
+   "requests": 5,
+   "audio_sent_sec": 1658.7,
+   "billed_sec": 1658.7,
+   "max_mb": 8.98,
+   "latency_sum": 6.53,
+   "latency_max": 1.58,
+   "wall_sec": 2887.6,
+   "retries": 0,
+   "paced_sec": 2875.1
+  }
+ },
+ {
+  "setup": "conformer-gaps",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 16,
+   "facts": 21,
+   "terms_kept": 17,
+   "terms_said": 28,
+   "wer": 0.4362,
+   "wer_translit": 0.4006,
+   "wer_key": 0.2003,
+   "cer": 0.4237,
+   "cer_translit": 0.1863,
+   "cer_hindi": 0.7919,
+   "lost": [
+    "priya-blocker-admin",
+    "sneha-37-tests",
+    "kabir-memory-3gb",
+    "kabir-thursday",
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "final": {
+   "facts_kept": 16,
+   "facts": 21,
+   "terms_kept": 17,
+   "terms_said": 28,
+   "wer": 0.4362,
+   "wer_translit": 0.4006,
+   "wer_key": 0.2003,
+   "cer": 0.4228,
+   "cer_translit": 0.1852,
+   "cer_hindi": 0.7919,
+   "lost": [
+    "priya-blocker-admin",
+    "sneha-37-tests",
+    "kabir-memory-3gb",
+    "kabir-thursday",
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 3.859,
+   "live_p50": 13.035,
+   "live_p90": 27.443,
+   "live_cpu_per_audio_sec": 3.142,
+   "final_wall_sec": 39.208,
+   "final_rtf": 0.109,
+   "final_cpu_sec": 29.4,
+   "peak_rss_mb": 2807,
+   "languages": {
+    "en": 24,
+    "hi": 48
+   }
+  },
+  "notes": {
+   "passed": 10,
+   "checks": 11,
+   "failed": [
+    "md-35"
+   ],
+   "cost_usd": 0.045266,
+   "tokens": 12797
+  }
+ },
+ {
+  "setup": "conformer-gaps",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 17,
+   "facts": 22,
+   "terms_kept": 36,
+   "terms_said": 57,
+   "wer": 0.426,
+   "wer_translit": 0.3905,
+   "wer_key": 0.2049,
+   "cer": 0.4351,
+   "cer_translit": 0.2189,
+   "cer_hindi": 0.9162,
+   "lost": [
+    "three-features",
+    "priya-takes-linear",
+    "release-15-proposed",
+    "priya-config-tuesday",
+    "aarav-pricing-wednesday"
+   ]
+  },
+  "final": {
+   "facts_kept": 17,
+   "facts": 22,
+   "terms_kept": 36,
+   "terms_said": 57,
+   "wer": 0.428,
+   "wer_translit": 0.3925,
+   "wer_key": 0.2069,
+   "cer": 0.4369,
+   "cer_translit": 0.2207,
+   "cer_hindi": 0.9204,
+   "lost": [
+    "three-features",
+    "priya-takes-linear",
+    "release-15-proposed",
+    "priya-config-tuesday",
+    "aarav-pricing-wednesday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 4.239,
+   "live_p50": 14.392,
+   "live_p90": 26.106,
+   "live_cpu_per_audio_sec": 3.205,
+   "final_wall_sec": 24.2,
+   "final_rtf": 0.044,
+   "final_cpu_sec": 14.1,
+   "peak_rss_mb": 2663,
+   "languages": {
+    "hi": 79,
+    "en": 37
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.05802,
+   "tokens": 13610
+  }
+ },
+ {
+  "setup": "conformer-gaps",
+  "call": "m3-customer",
+  "audio_sec": 478.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.159,
+   "wer_translit": 0.159,
+   "wer_key": 0.1184,
+   "cer": 0.1226,
+   "cer_translit": 0.108,
+   "cer_hindi": 1.2667,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.1667,
+   "wer_translit": 0.1667,
+   "wer_key": 0.1261,
+   "cer": 0.1281,
+   "cer_translit": 0.1134,
+   "cer_hindi": 1.2667,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 5.046,
+   "live_p50": 17.455,
+   "live_p90": 28.393,
+   "live_cpu_per_audio_sec": 3.827,
+   "final_wall_sec": 35.208,
+   "final_rtf": 0.074,
+   "final_cpu_sec": 26.2,
+   "peak_rss_mb": 2621,
+   "languages": {
+    "en": 97,
+    "hi": 5
+   }
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 19,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.2359,
+   "wer_translit": 0.1988,
+   "wer_key": 0.1024,
+   "cer": 0.2324,
+   "cer_translit": 0.111,
+   "cer_hindi": 0.3927,
+   "lost": [
+    "priya-blocker-admin",
+    "rohan-done-share"
+   ]
+  },
+  "final": {
+   "facts_kept": 21,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.184,
+   "wer_translit": 0.1588,
+   "wer_key": 0.0757,
+   "cer": 0.1865,
+   "cer_translit": 0.0926,
+   "cer_hindi": 0.2818,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 0.913,
+   "live_p50": 0.486,
+   "live_p90": 4.834,
+   "live_cpu_per_audio_sec": 0.009,
+   "final_wall_sec": 61.853,
+   "final_rtf": 0.172,
+   "final_cpu_sec": 1.6,
+   "peak_rss_mb": 125,
+   "languages": {
+    "hi": 72
+   }
+  },
+  "notes": {
+   "passed": 11,
+   "checks": 11,
+   "failed": [],
+   "cost_usd": 0.033494,
+   "tokens": 9011
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 20,
+   "facts": 22,
+   "terms_kept": 53,
+   "terms_said": 57,
+   "wer": 0.1765,
+   "wer_translit": 0.1592,
+   "wer_key": 0.1075,
+   "cer": 0.1744,
+   "cer_translit": 0.1055,
+   "cer_hindi": 0.2665,
+   "lost": [
+    "slack-no-api",
+    "sneha-checklist-11"
+   ]
+  },
+  "final": {
+   "facts_kept": 21,
+   "facts": 22,
+   "terms_kept": 54,
+   "terms_said": 57,
+   "wer": 0.1308,
+   "wer_translit": 0.1126,
+   "wer_key": 0.0872,
+   "cer": 0.1226,
+   "cer_translit": 0.0817,
+   "cer_hindi": 0.1488,
+   "lost": [
+    "sneha-checklist-11"
+   ]
+  },
+  "speed": {
+   "live_rtf": 0.952,
+   "live_p50": 0.486,
+   "live_p90": 12.919,
+   "live_cpu_per_audio_sec": 0.009,
+   "final_wall_sec": 72.551,
+   "final_rtf": 0.133,
+   "final_cpu_sec": 2.2,
+   "peak_rss_mb": 138,
+   "languages": {
+    "hi": 116
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.040568,
+   "tokens": 10608
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi",
+  "call": "m3-customer",
+  "audio_sec": 478.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 53,
+   "terms_said": 58,
+   "wer": 0.216,
+   "wer_translit": 0.2127,
+   "wer_key": 0.1908,
+   "cer": 0.1763,
+   "cer_translit": 0.1505,
+   "cer_hindi": 2.7583,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 50,
+   "terms_said": 58,
+   "wer": 0.2719,
+   "wer_translit": 0.2697,
+   "wer_key": 0.2489,
+   "cer": 0.213,
+   "cer_translit": 0.1936,
+   "cer_hindi": 4.2417,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 1.041,
+   "live_p50": 1.382,
+   "live_p90": 12.82,
+   "live_cpu_per_audio_sec": 0.01,
+   "final_wall_sec": 73.351,
+   "final_rtf": 0.153,
+   "final_cpu_sec": 2,
+   "peak_rss_mb": 133,
+   "languages": {
+    "hi": 102
+   }
+  },
+  "notes": {
+   "passed": 11,
+   "checks": 12,
+   "failed": [
+    "act-arjun-intro"
+   ],
+   "cost_usd": 0.027906,
+   "tokens": 8549
+  }
+ },
+ {
+  "setup": "groq-large-v3-hi",
+  "call": "m4-technical",
+  "audio_sec": 1691.7,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 28,
+   "facts": 37,
+   "terms_kept": 85,
+   "terms_said": 91,
+   "wer": 0.2076,
+   "wer_translit": 0.1903,
+   "wer_key": 0.1305,
+   "cer": 0.1933,
+   "cer_translit": 0.1222,
+   "cer_hindi": 0.265,
+   "lost": [
+    "peak-21",
+    "steal-25",
+    "kabir-large-v3-11",
+    "checkpoint-2min",
+    "rohan-password-14",
+    "kabir-vocab-today",
+    "priya-migration-18",
+    "kabir-gaps-16",
+    "sneha-checklist"
+   ]
+  },
+  "final": {
+   "facts_kept": 29,
+   "facts": 37,
+   "terms_kept": 87,
+   "terms_said": 91,
+   "wer": 0.1754,
+   "wer_translit": 0.158,
+   "wer_key": 0.1103,
+   "cer": 0.161,
+   "cer_translit": 0.1031,
+   "cer_hindi": 0.2074,
+   "lost": [
+    "steal-25",
+    "kabir-large-v3-11",
+    "checkpoint-2min",
+    "rohan-password-14",
+    "opus-64",
+    "priya-migration-18",
+    "kabir-gaps-16",
+    "sneha-checklist"
+   ]
+  },
+  "speed": {
+   "live_rtf": 0.788,
+   "live_p50": 0.452,
+   "live_p90": 3.424,
+   "live_cpu_per_audio_sec": 0.009,
+   "final_wall_sec": 301.05,
+   "final_rtf": 0.178,
+   "final_cpu_sec": 7.6,
+   "peak_rss_mb": 180,
+   "languages": {
+    "hi": 313
+   }
+  },
+  "notes": {
+   "passed": 13,
+   "checks": 15,
+   "failed": [
+    "kind",
+    "dec-final"
+   ],
+   "cost_usd": 0.073106,
+   "tokens": 19821
+  }
+ },
+ {
+  "setup": "groq-turbo-en",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 18,
+   "facts": 21,
+   "terms_kept": 25,
+   "terms_said": 28,
+   "wer": 0.1706,
+   "wer_translit": 0.1365,
+   "wer_key": 0.0846,
+   "cer": 0.1339,
+   "cer_translit": 0.0698,
+   "cer_hindi": 0.1863,
+   "lost": [
+    "kabir-thursday",
+    "aarav-vidyut-tuesday",
+    "release-friday-else-monday"
+   ]
+  },
+  "final": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 24,
+   "terms_said": 28,
+   "wer": 0.1617,
+   "wer_translit": 0.1202,
+   "wer_key": 0.0727,
+   "cer": 0.1245,
+   "cer_translit": 0.0594,
+   "cer_hindi": 0.1792,
+   "lost": [
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 0.815,
+   "live_p50": 0.345,
+   "live_p90": 13.904,
+   "live_cpu_per_audio_sec": 0.009,
+   "final_wall_sec": 57.382,
+   "final_rtf": 0.159,
+   "final_cpu_sec": 1.5,
+   "peak_rss_mb": 126,
+   "languages": {
+    "en": 72
+   }
+  },
+  "notes": {
+   "passed": 10,
+   "checks": 11,
+   "failed": [
+    "act-bug"
+   ],
+   "cost_usd": 0.041622,
+   "tokens": 9787
+  }
+ },
+ {
+  "setup": "groq-turbo-en",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 20,
+   "facts": 22,
+   "terms_kept": 51,
+   "terms_said": 57,
+   "wer": 0.1805,
+   "wer_translit": 0.1643,
+   "wer_key": 0.1359,
+   "cer": 0.1521,
+   "cer_translit": 0.1222,
+   "cer_hindi": 0.148,
+   "lost": [
+    "linear-v21",
+    "sneha-checklist-11"
+   ]
+  },
+  "final": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 54,
+   "terms_said": 57,
+   "wer": 0.1197,
+   "wer_translit": 0.1055,
+   "wer_key": 0.0822,
+   "cer": 0.0921,
+   "cer_translit": 0.0682,
+   "cer_hindi": 0.0791,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 1.712,
+   "live_p50": 0.435,
+   "live_p90": 27.787,
+   "live_cpu_per_audio_sec": 0.012,
+   "final_wall_sec": 118.687,
+   "final_rtf": 0.217,
+   "final_cpu_sec": 2.3,
+   "peak_rss_mb": 139,
+   "languages": {
+    "en": 110
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.038212,
+   "tokens": 10342
+  }
+ },
+ {
+  "setup": "groq-turbo-en",
+  "call": "m3-customer",
+  "audio_sec": 478.4,
+  "threads": 1,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.0735,
+   "wer_translit": 0.0724,
+   "wer_key": 0.0537,
+   "cer": 0.0537,
+   "cer_translit": 0.0518,
+   "cer_hindi": 0.0417,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0625,
+   "wer_translit": 0.0614,
+   "wer_key": 0.0471,
+   "cer": 0.0478,
+   "cer_translit": 0.0465,
+   "cer_hindi": 0.1083,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 1.841,
+   "live_p50": 4.015,
+   "live_p90": 12.476,
+   "live_cpu_per_audio_sec": 0.013,
+   "final_wall_sec": 178.899,
+   "final_rtf": 0.374,
+   "final_cpu_sec": 2.3,
+   "peak_rss_mb": 133,
+   "languages": {
+    "en": 102
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.032028,
+   "tokens": 8662
+  }
+ },
+ {
+  "setup": "hinglish-gaps",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 19,
+   "facts": 21,
+   "terms_kept": 23,
+   "terms_said": 28,
+   "wer": 0.1439,
+   "wer_translit": 0.095,
+   "wer_key": 0.0668,
+   "cer": 0.097,
+   "cer_translit": 0.0421,
+   "cer_hindi": 0.1804,
+   "lost": [
+    "rohan-done-share",
+    "release-friday-else-monday"
+   ]
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 21,
+   "terms_kept": 23,
+   "terms_said": 28,
+   "wer": 0.1439,
+   "wer_translit": 0.095,
+   "wer_key": 0.0668,
+   "cer": 0.097,
+   "cer_translit": 0.0421,
+   "cer_hindi": 0.1804,
+   "lost": [
+    "rohan-done-share",
+    "release-friday-else-monday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 9.606,
+   "live_p50": 34.019,
+   "live_p90": 58.603,
+   "live_cpu_per_audio_sec": 7.246,
+   "final_wall_sec": 0.01,
+   "final_rtf": 0.0,
+   "final_cpu_sec": 0,
+   "peak_rss_mb": 3808,
+   "languages": {
+    "hi": 63,
+    "en": 9
+   }
+  },
+  "notes": {
+   "passed": 10,
+   "checks": 11,
+   "failed": [
+    "dec-release"
+   ],
+   "cost_usd": 0.031484,
+   "tokens": 9114
+  }
+ },
+ {
+  "setup": "hinglish-gaps",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 56,
+   "terms_said": 57,
+   "wer": 0.1075,
+   "wer_translit": 0.069,
+   "wer_key": 0.0517,
+   "cer": 0.0748,
+   "cer_translit": 0.0349,
+   "cer_hindi": 0.1292,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 56,
+   "terms_said": 57,
+   "wer": 0.1075,
+   "wer_translit": 0.069,
+   "wer_key": 0.0517,
+   "cer": 0.0748,
+   "cer_translit": 0.0349,
+   "cer_hindi": 0.1292,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 10.81,
+   "live_p50": 39.216,
+   "live_p90": 62.993,
+   "live_cpu_per_audio_sec": 7.671,
+   "final_wall_sec": 0.015,
+   "final_rtf": 0.0,
+   "final_cpu_sec": 0,
+   "peak_rss_mb": 3581,
+   "languages": {
+    "hi": 99,
+    "en": 17
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.042638,
+   "tokens": 11263
+  }
+ },
+ {
+  "setup": "hinglish-gaps",
+  "call": "m3-customer",
+  "audio_sec": 478.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 55,
+   "terms_said": 58,
+   "wer": 0.1129,
+   "wer_translit": 0.0965,
+   "wer_key": 0.0614,
+   "cer": 0.0773,
+   "cer_translit": 0.048,
+   "cer_hindi": 1.3833,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 55,
+   "terms_said": 58,
+   "wer": 0.1129,
+   "wer_translit": 0.0965,
+   "wer_key": 0.0614,
+   "cer": 0.0773,
+   "cer_translit": 0.048,
+   "cer_hindi": 1.3833,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 7.812,
+   "live_p50": 27.003,
+   "live_p90": 50.124,
+   "live_cpu_per_audio_sec": 6.088,
+   "final_wall_sec": 0.007,
+   "final_rtf": 0.0,
+   "final_cpu_sec": 0,
+   "peak_rss_mb": 3578,
+   "languages": {
+    "en": 86,
+    "hi": 16
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.030344,
+   "tokens": 9188
+  }
+ },
+ {
+  "setup": "large-v3-gaps",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.2537,
+   "wer_translit": 0.2136,
+   "wer_key": 0.1306,
+   "cer": 0.227,
+   "cer_translit": 0.1266,
+   "cer_hindi": 0.3526,
+   "lost": [
+    "release-friday-else-monday"
+   ]
+  },
+  "final": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.2537,
+   "wer_translit": 0.2136,
+   "wer_key": 0.1306,
+   "cer": 0.227,
+   "cer_translit": 0.1266,
+   "cer_hindi": 0.3526,
+   "lost": [
+    "release-friday-else-monday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 12.488,
+   "live_p50": 43.268,
+   "live_p90": 87.816,
+   "live_cpu_per_audio_sec": 9.275,
+   "final_wall_sec": 0.003,
+   "final_rtf": 0.0,
+   "final_cpu_sec": 0,
+   "peak_rss_mb": 3885,
+   "languages": {
+    "en": 31,
+    "hi": 41
+   }
+  },
+  "notes": {
+   "passed": 10,
+   "checks": 11,
+   "failed": [
+    "dec-release"
+   ],
+   "cost_usd": 0.04398,
+   "tokens": 12286
+  }
+ },
+ {
+  "setup": "large-v3-gaps",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 2,
+  "final_asr": "gaps",
+  "live": {
+   "facts_kept": 19,
+   "facts": 22,
+   "terms_kept": 51,
+   "terms_said": 57,
+   "wer": 0.1907,
+   "wer_translit": 0.1714,
+   "wer_key": 0.1126,
+   "cer": 0.1635,
+   "cer_translit": 0.1048,
+   "cer_hindi": 0.231,
+   "lost": [
+    "slack-no-api",
+    "sneha-checklist-11",
+    "priya-config-tuesday"
+   ]
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 22,
+   "terms_kept": 51,
+   "terms_said": 57,
+   "wer": 0.1907,
+   "wer_translit": 0.1714,
+   "wer_key": 0.1126,
+   "cer": 0.1635,
+   "cer_translit": 0.1048,
+   "cer_hindi": 0.231,
+   "lost": [
+    "slack-no-api",
+    "sneha-checklist-11",
+    "priya-config-tuesday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 13.265,
+   "live_p50": 40.125,
+   "live_p90": 93.44,
+   "live_cpu_per_audio_sec": 8.727,
+   "final_wall_sec": 0.023,
+   "final_rtf": 0.0,
+   "final_cpu_sec": 0,
+   "peak_rss_mb": 3590,
+   "languages": {
+    "hi": 74,
+    "en": 42
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.064314,
+   "tokens": 13625
+  }
+ },
+ {
+  "setup": "today",
+  "call": "m1-standup",
+  "audio_sec": 360.4,
+  "threads": 2,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 19,
+   "facts": 21,
+   "terms_kept": 23,
+   "terms_said": 28,
+   "wer": 0.2671,
+   "wer_translit": 0.23,
+   "wer_key": 0.1691,
+   "cer": 0.1901,
+   "cer_translit": 0.1237,
+   "cer_hindi": 0.2594,
+   "lost": [
+    "kabir-thursday",
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "final": {
+   "facts_kept": 20,
+   "facts": 21,
+   "terms_kept": 26,
+   "terms_said": 28,
+   "wer": 0.2033,
+   "wer_translit": 0.1632,
+   "wer_key": 0.092,
+   "cer": 0.1756,
+   "cer_translit": 0.0975,
+   "cer_hindi": 0.2618,
+   "lost": [
+    "aarav-vidyut-tuesday"
+   ]
+  },
+  "speed": {
+   "live_rtf": 4.547,
+   "live_p50": 15.435,
+   "live_p90": 28.833,
+   "live_cpu_per_audio_sec": 3.444,
+   "final_wall_sec": 1493.07,
+   "final_rtf": 4.143,
+   "final_cpu_sec": 1139,
+   "peak_rss_mb": 2134,
+   "languages": {
+    "en": 24,
+    "hi": 48
+   }
+  },
+  "notes": {
+   "passed": 11,
+   "checks": 11,
+   "failed": [],
+   "cost_usd": 0.03443,
+   "tokens": 9099
+  }
+ },
+ {
+  "setup": "today",
+  "call": "m2-planning",
+  "audio_sec": 547.4,
+  "threads": 2,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 20,
+   "facts": 22,
+   "terms_kept": 52,
+   "terms_said": 57,
+   "wer": 0.2252,
+   "wer_translit": 0.2089,
+   "wer_key": 0.1714,
+   "cer": 0.1719,
+   "cer_translit": 0.1397,
+   "cer_hindi": 0.1989,
+   "lost": [
+    "slack-no-api",
+    "retention-7"
+   ]
+  },
+  "final": {
+   "facts_kept": 22,
+   "facts": 22,
+   "terms_kept": 54,
+   "terms_said": 57,
+   "wer": 0.1359,
+   "wer_translit": 0.1156,
+   "wer_key": 0.0791,
+   "cer": 0.1078,
+   "cer_translit": 0.0713,
+   "cer_hindi": 0.1215,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 4.342,
+   "live_p50": 16.125,
+   "live_p90": 24.224,
+   "live_cpu_per_audio_sec": 3.447,
+   "final_wall_sec": 2587.537,
+   "final_rtf": 4.727,
+   "final_cpu_sec": 1855.7,
+   "peak_rss_mb": 2135,
+   "languages": {
+    "hi": 79,
+    "en": 37
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.06528,
+   "tokens": 12840
+  }
+ },
+ {
+  "setup": "today",
+  "call": "m3-customer",
+  "audio_sec": 478.4,
+  "threads": 2,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 56,
+   "terms_said": 58,
+   "wer": 0.1436,
+   "wer_translit": 0.1425,
+   "wer_key": 0.1184,
+   "cer": 0.1062,
+   "cer_translit": 0.1021,
+   "cer_hindi": 0.4333,
+   "lost": []
+  },
+  "final": {
+   "facts_kept": 19,
+   "facts": 19,
+   "terms_kept": 57,
+   "terms_said": 58,
+   "wer": 0.0735,
+   "wer_translit": 0.0669,
+   "wer_key": 0.045,
+   "cer": 0.06,
+   "cer_translit": 0.0499,
+   "cer_hindi": 0.5333,
+   "lost": []
+  },
+  "speed": {
+   "live_rtf": 5.068,
+   "live_p50": 17.791,
+   "live_p90": 28.561,
+   "live_cpu_per_audio_sec": 3.84,
+   "final_wall_sec": 1636.11,
+   "final_rtf": 3.42,
+   "final_cpu_sec": 1273.5,
+   "peak_rss_mb": 2205,
+   "languages": {
+    "en": 97,
+    "hi": 5
+   }
+  },
+  "notes": {
+   "passed": 12,
+   "checks": 12,
+   "failed": [],
+   "cost_usd": 0.030776,
+   "tokens": 8612
+  }
+ },
+ {
+  "setup": "today",
+  "call": "m4-technical",
+  "audio_sec": 1691.7,
+  "threads": 2,
+  "final_asr": "full",
+  "live": {
+   "facts_kept": 31,
+   "facts": 37,
+   "terms_kept": 80,
+   "terms_said": 91,
+   "wer": 0.2329,
+   "wer_translit": 0.2165,
+   "wer_key": 0.1656,
+   "cer": 0.1753,
+   "cer_translit": 0.1372,
+   "cer_hindi": 0.1886,
+   "lost": [
+    "peak-21",
+    "lag-24",
+    "redis-proposed",
+    "kabir-large-v3-11",
+    "rohan-badge-10",
+    "kabir-gaps-16"
+   ]
+  },
+  "final": {
+   "facts_kept": 35,
+   "facts": 37,
+   "terms_kept": 85,
+   "terms_said": 91,
+   "wer": 0.1492,
+   "wer_translit": 0.1353,
+   "wer_key": 0.1011,
+   "cer": 0.1204,
+   "cer_translit": 0.0882,
+   "cer_hindi": 0.1211,
+   "lost": [
+    "peak-21",
+    "lag-24"
+   ]
+  },
+  "speed": {
+   "live_rtf": 4.506,
+   "live_p50": 17.066,
+   "live_p90": 29.834,
+   "live_cpu_per_audio_sec": 3.394,
+   "final_wall_sec": 8787.535,
+   "final_rtf": 5.194,
+   "final_cpu_sec": 5333.7,
+   "peak_rss_mb": 2319,
+   "languages": {
+    "hi": 234,
+    "en": 83
+   }
+  },
+  "notes": {
+   "passed": 15,
+   "checks": 15,
+   "failed": [],
+   "cost_usd": 0.063026,
+   "tokens": 18137
+  }
+ }
+]

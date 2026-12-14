@@ -1,0 +1,9 @@
+{"call":"m1-standup","seq":0,"model":"claude-sonnet-5-5","messages":1,"input":4,"output":1946,"cacheRead":0,"cacheWrite":8255,"thinking":191,"costUsd":0.0401055,"ms":10820,"role":"scribe","phase":"live"}
+{"call":"m1-standup","seq":1,"model":"claude-haiku-5-5","messages":1,"input":356,"output":403,"cacheRead":0,"cacheWrite":2665,"thinking":0,"costUsd":0.000570225,"ms":2459,"role":"editor","phase":"live"}
+{"call":"m1-standup","seq":2,"model":"claude-sonnet-5-5","messages":4,"input":4,"output":1545,"cacheRead":8255,"cacheWrite":3165,"thinking":0,"costUsd":0.024196,"ms":8337,"role":"scribe","phase":"live"}
+{"call":"m1-standup","seq":3,"model":"claude-haiku-5-5","messages":1,"input":986,"output":1176,"cacheRead":2665,"cacheWrite":0,"thinking":548,"costUsd":0.00071325,"ms":4990,"role":"editor","phase":"live"}
+{"call":"m1-standup","seq":4,"model":"claude-sonnet-5-5","messages":7,"input":4,"output":990,"cacheRead":11420,"cacheWrite":2662,"thinking":0,"costUsd":0.017705,"ms":5529,"role":"scribe","phase":"live"}
+{"call":"m1-standup","seq":5,"model":"claude-haiku-5-5","messages":1,"input":1298,"output":1077,"cacheRead":2665,"cacheWrite":0,"thinking":444,"costUsd":0.00069495,"ms":4116,"role":"editor","phase":"live"}
+{"call":"m1-standup","seq":6,"model":"claude-haiku-5-5","messages":1,"input":1303,"output":1037,"cacheRead":2665,"cacheWrite":0,"thinking":407,"costUsd":0.00067545,"ms":3803,"role":"editor","phase":"end"}
+{"call":"m1-standup","seq":7,"model":"claude-sonnet-5-5","messages":1,"input":4458,"output":293,"cacheRead":7206,"cacheWrite":0,"thinking":0,"costUsd":0.0125666,"ms":2329,"role":"final-correction","phase":"end"}
+{"call":"m1-standup","seq":8,"model":"claude-haiku-5-5","messages":1,"input":1311,"output":914,"cacheRead":2665,"cacheWrite":0,"thinking":284,"costUsd":0.00061475,"ms":3388,"role":"editor","phase":"end"}

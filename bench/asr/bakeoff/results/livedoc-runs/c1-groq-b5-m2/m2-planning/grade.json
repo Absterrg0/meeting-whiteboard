@@ -1,0 +1,13 @@
+{
+ "facts": 20,
+ "facts_of": 22,
+ "facts_doc": 22,
+ "checks": 11,
+ "checks_of": 11,
+ "failed": [],
+ "missing_facts": [
+  "three-features",
+  "release-15-proposed"
+ ],
+ "items": 33
+}

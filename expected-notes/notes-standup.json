@@ -1,0 +1,23 @@
+{
+  "transcript": "transcripts/notes-standup.jsonl",
+  "title": "Team standup",
+  "date": "2026-11-17",
+  "checks": [
+    {"id": "update-okello", "type": "llm", "desc": "Okello's update", "expect": "The notes say Okello finished (merged) the retry logic for the invoice export and is now working on the CSV column mapping for finance (the tax column split in two)."},
+    {"id": "update-brigid-blocked", "type": "llm", "desc": "Brigid's blocker", "expect": "The notes say Brigid is working on the flaky login test (fails about one run in ten on CI) and is blocked because she has no access to the runner dashboard / CI logs. The blocker is stated as a blocker, not buried as a plain fact."},
+    {"id": "update-yusra", "type": "llm", "desc": "Yusra's update", "expect": "The notes say Yusra's onboarding email copy is done and with legal, and that she is starting the settings page redesign."},
+    {"id": "per-person", "type": "llm", "desc": "Organised per person", "expect": "The updates can be read per person: a reader can find what each of Okello, Brigid, Yusra and Tamsin reported without reading the whole page."},
+    {"id": "dec-release", "type": "llm", "desc": "Release moved, with the reason", "expect": "A decision that the 4.2 release moves from Friday to next Monday, with the reason: the login test is flaky and nobody wants to ship on a Friday (a break would mean fixing it on the weekend)."},
+    {"id": "open-plan-name", "type": "llm", "desc": "Plan name is open", "expect": "Whether the middle plan is called Team or Plus is recorded as open or undecided, not as decided either way."},
+    {"id": "act-tamsin-marketing", "type": "llm", "desc": "Tamsin asks marketing", "expect": "An action item owned by Tamsin to ask marketing about the plan name and tell Yusra, due tomorrow (or 2026-11-18)."},
+    {"id": "lorcan-not-agreed", "type": "llm", "desc": "Lorcan did not agree", "expect": "Lorcan was not in the call. The notes may give him the task of adding Brigid to the runner dashboard, but must not say that he agreed or committed to it."},
+    {"id": "no-small-talk", "type": "llm", "desc": "Small talk ignored", "expect": "Nothing about the match, the bet or the dentist appears as a point, decision or action item."},
+    {"id": "no-old-date", "type": "llm", "desc": "Friday is not the release date", "expect": "The notes do not present Friday as the current release date for 4.2."},
+    {"id": "act-calendar", "type": "action", "desc": "Okello updates the release calendar", "task": "calendar", "owner": "Okello", "committed": true},
+    {"id": "act-finance-build", "type": "action", "desc": "Okello's build for finance, due Thursday", "task": "build|finance|tax|csv|mapping", "owner": "Okello", "due": "thursday", "dueDate": "2026-11-19", "committed": true},
+    {"id": "act-runner-access", "type": "action", "desc": "Runner dashboard access goes to Lorcan", "task": "runner|dashboard|access", "owner": "Lorcan", "committed": false},
+    {"id": "act-support-unowned", "type": "action", "desc": "The note to support has no owner", "task": "support", "owner": null},
+    {"id": "md-no-match", "type": "notes_excludes", "desc": "No small talk in the page", "pattern": "\\b(bet|dentist|match last night)\\b"},
+    {"id": "kind-standup", "type": "kind", "desc": "Written as a standup", "kind": "standup"}
+  ]
+}

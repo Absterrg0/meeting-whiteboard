@@ -9,8 +9,11 @@ import { itemActions, moveToTopic, replaceWith, saveText, type EditFn, type Menu
 import { capitalize, docTitle, hue, initials, plural, shortTs, splitTitle } from "./format";
 import { FRESH_MS, type FreshMap } from "./useLiveSession";
 
+/** What the doc reads from a session (a published meeting builds the same fields). */
+export type DocSnapshot = Pick<LiveSnapshot, "state" | "transcript" | "events" | "createdAt" | "title" | "status" | "mode" | "readOnly">;
+
 interface DocProps {
-  snap: LiveSnapshot;
+  snap: DocSnapshot;
   fresh: FreshMap;
   now: number;
   dark: boolean;
@@ -18,6 +21,12 @@ interface DocProps {
   onEdit: EditFn;
   focus: { id: string; n: number } | null;
   onFocus: (id: string) => void;
+  /** False for the published page: no item menus, no confirm or edit buttons. */
+  editable?: boolean;
+  /** More entries for the meta line under the title. */
+  extraMeta?: ReactNode;
+  /** Rendered at the end of the article. */
+  footer?: ReactNode;
 }
 
 interface Ctx {
@@ -26,6 +35,7 @@ interface Ctx {
   now: number;
   onEdit: EditFn;
   readOnly: boolean;
+  editable: boolean;
 }
 
 // ---------- small pieces ----------
@@ -239,12 +249,16 @@ function ItemRow({ item, ctx, className = "", children }: { item: Item; ctx: Ctx
       {lowConf && !form && (
         <div className="needs">
           <span className="needs-label">Needs confirmation</span>
-          <button className="link-btn" onClick={() => void run(ctx.onEdit({ name: "confirm_item", input: { id: item.id } }))}>
-            Confirm
-          </button>
-          <button className="link-btn" onClick={() => openForm("edit")}>
-            Edit
-          </button>
+          {ctx.editable && (
+            <>
+              <button className="link-btn" onClick={() => void run(ctx.onEdit({ name: "confirm_item", input: { id: item.id } }))}>
+                Confirm
+              </button>
+              <button className="link-btn" onClick={() => openForm("edit")}>
+                Edit
+              </button>
+            </>
+          )}
         </div>
       )}
       {error && (
@@ -255,7 +269,7 @@ function ItemRow({ item, ctx, className = "", children }: { item: Item; ctx: Ctx
           </button>
         </div>
       )}
-      {!form && (
+      {!form && ctx.editable && (
         <RowMenu
           actions={actions}
           topics={topics}
@@ -501,11 +515,11 @@ function dateOf(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }
 
-export function Doc({ snap, fresh, now, dark, clock, onEdit, focus, onFocus }: DocProps) {
+export function Doc({ snap, fresh, now, dark, clock, onEdit, focus, onFocus, editable = true, extraMeta, footer }: DocProps) {
   const state = snap.state;
   const model = useMemo(() => buildDoc(state), [state]);
   const people = useMemo(() => participants(snap.transcript), [snap.transcript]);
-  const ctx: Ctx = { state, fresh, now, onEdit, readOnly: snap.readOnly };
+  const ctx: Ctx = { state, fresh, now, onEdit, readOnly: snap.readOnly, editable };
   const root = useRef<HTMLElement>(null);
   const title = docTitle(state.meeting.title, snap.title);
   const summary = state.meeting.overview?.trim() || state.meeting.context?.trim();
@@ -575,6 +589,7 @@ export function Doc({ snap, fresh, now, dark, clock, onEdit, focus, onFocus }: D
               {plural(c.actions, "action")}
             </span>
           </span>
+          {extraMeta}
         </div>
       </header>
 
@@ -660,6 +675,7 @@ export function Doc({ snap, fresh, now, dark, clock, onEdit, focus, onFocus }: D
       {wideEmpty && model.actions.length === 0 && model.blocks.length > 0 && <div className="spacer" />}
 
       {snap.events.length > 0 && <Changelog events={snap.events} />}
+      {footer}
     </article>
   );
 }

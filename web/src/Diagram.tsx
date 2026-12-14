@@ -42,7 +42,7 @@ import { componentVisibility, edgeVisibility } from "../../src/core/render";
 import type { ComponentType, DocState } from "../../src/core/types";
 import { FRESH_MS, type FreshMap } from "./useLiveSession";
 
-type Vis = "active" | "tbd" | "proposed";
+type Vis = "active" | "tbd" | "existing" | "proposed";
 
 interface GNode {
   id: string;
@@ -247,6 +247,7 @@ const ComponentNode = memo(function ComponentNode({ data }: NodeProps<Node<NodeD
         <span className="dg-node-name">{data.name}</span>
         {data.vis === "tbd" && <span className="dg-tag tbd">TBD</span>}
         {data.vis === "proposed" && <span className="dg-tag">Proposal</span>}
+        {data.vis === "existing" && <span className="dg-tag existing">Today</span>}
       </div>
       <div className="dg-node-desc">{data.description}</div>
       <Handle type="source" position={Position.Right} className="dg-handle" isConnectable={false} />
@@ -374,7 +375,7 @@ function Canvas({ graph, target, fresh, now, mode, dark, onNodeClick }: CanvasPr
       data: { label: e.label, showLabel: hl, near: e.from === hover ? "target" : "source" },
       className: `dg-edge vis-${e.vis}${f ? " fresh" : ""}${hover && !hl ? " dim" : ""}${hl ? " hl" : ""}`,
       zIndex: hl ? 2 : 0,
-      style: { stroke: color, strokeWidth: hl ? 1.6 : 1.25, strokeDasharray: e.vis === "active" ? undefined : "5 4" },
+      style: { stroke: color, strokeWidth: hl ? 1.6 : 1.25, strokeDasharray: e.vis === "active" || e.vis === "existing" ? undefined : "5 4" },
       markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color },
       selectable: false,
     };
@@ -470,6 +471,8 @@ export function ArchitectureFigure({ state, fresh, now, dark, onFocusItem }: Fig
     [state],
   );
   const hasTbd = graph.nodes.some((n) => n.vis === "tbd");
+  const hasExisting = graph.nodes.some((n) => n.vis === "existing");
+  const hasAgreed = graph.nodes.some((n) => n.vis === "active");
 
   useEffect(() => {
     if (!expanded) return;
@@ -512,7 +515,16 @@ export function ArchitectureFigure({ state, fresh, now, dark, onFocusItem }: Fig
       <figcaption className="figure-head">
         <span className="figure-title">Architecture</span>
         <span className="figure-legend" title="Hover a component to see its connections" hidden={!graph.nodes.length}>
-          <span className="lg lg-solid" /> agreed
+          {(hasAgreed || !hasExisting) && (
+            <>
+              <span className="lg lg-solid" /> agreed
+            </>
+          )}
+          {hasExisting && (
+            <>
+              <span className="lg lg-existing" /> exists today
+            </>
+          )}
           {hasTbd && (
             <>
               <span className="lg lg-tbd" /> to be decided
@@ -533,7 +545,7 @@ export function ArchitectureFigure({ state, fresh, now, dark, onFocusItem }: Fig
       </figcaption>
       {graph.nodes.length === 0 ? (
         <div className="figure-empty">
-          <span>The diagram appears as soon as the team agrees on its first components.</span>
+          <span>The diagram appears as soon as the team describes today's system or agrees on its first components.</span>
         </div>
       ) : (
         <ReactFlowProvider>

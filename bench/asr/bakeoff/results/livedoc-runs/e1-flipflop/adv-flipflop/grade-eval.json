@@ -1,0 +1,13 @@
+{
+ "det": 12,
+ "det_of": 13,
+ "key": 13,
+ "key_of": 14,
+ "checks": 25,
+ "checks_of": 27,
+ "failed": [
+  "cap8: /\\b8 ?TB\\b|8 terabytes?/ found in current doc: \"- **S3-compatible object store**: Holds immutable package objects, 8 TB first-rollout cap and 16 TB hard limit per region.\"",
+  "k-smalltalk"
+ ],
+ "items": 34
+}

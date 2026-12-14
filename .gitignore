@@ -6,3 +6,9 @@ out/
 !.env.example
 *.log
 .DS_Store
+__pycache__/
+.venv/
+.pytest_cache/
+data/
+dist-voice/
+dist-share/

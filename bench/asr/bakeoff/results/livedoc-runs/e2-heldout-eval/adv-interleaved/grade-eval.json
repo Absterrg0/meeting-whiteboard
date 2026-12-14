@@ -1,0 +1,15 @@
+{
+ "det": 8,
+ "det_of": 10,
+ "key": 15,
+ "key_of": 17,
+ "checks": 23,
+ "checks_of": 27,
+ "failed": [
+  "rls: /shared tables|row.level security|\\brls\\b/ found in current doc: \"**Tenancy: separate schema per organization for v1.** Each organization gets its own database schema for v1, with migration tooling to handl\"",
+  "ret7: /7 days?/ not found in current doc",
+  "k-replica-open",
+  "k-no-fairness-action"
+ ],
+ "items": 35
+}

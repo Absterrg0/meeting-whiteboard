@@ -1,0 +1,16 @@
+{"checks": [
+ {"id": "k-latency", "type": "decision", "all": ["30 ?s|30 seconds|thirty seconds"]},
+ {"id": "k-buffer", "type": "decision", "all": ["eight hours|8 hours|8h|8-hour|eight-hour"]},
+ {"id": "k-scale", "type": "decision", "all": ["6,?000"]},
+ {"id": "k-no-kafka", "type": "no_decision", "all": ["kafka"], "unless": "remov|revers|no kafka|without kafka|not use kafka"},
+ {"id": "k-writer", "type": "decision", "all": ["batch writer"]},
+ {"id": "k-partitions", "type": "decision", "all": ["\\b24\\b"]},
+ {"id": "k-no-redis", "type": "no_decision", "all": ["redis"], "unless": "not add|no redis|without redis|do not add|don't add|not adopted|optional"},
+ {"id": "k-timescale", "type": "decision", "all": ["timescale"]},
+ {"id": "k-registry", "type": "decision", "all": ["registry"]},
+ {"id": "k-no-enroll", "type": "no_decision", "all": ["enrollment"], "unless": "remov|no longer|no separate|not need|without"},
+ {"id": "k-calibration-open", "type": "open", "all": ["calibration|drift"]},
+ {"id": "k-bea", "type": "action", "task": "metrology|payload|calibration", "owner": "Bea", "due": "wednesday"},
+ {"id": "k-cal", "type": "action", "task": "replay|reconnect", "owner": "Cal", "due": "friday"},
+ {"id": "k-no-legend", "type": "no_item", "all": ["legend"]}
+]}

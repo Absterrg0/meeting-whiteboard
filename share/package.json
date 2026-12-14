@@ -1,0 +1,12 @@
+{
+  "name": "meeting-notes-site",
+  "private": true,
+  "description": "Static pages for meeting notes. Built by site/build.mjs, which has no dependencies.",
+  "type": "module",
+  "scripts": {
+    "build": "node site/build.mjs"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}

@@ -1,0 +1,16 @@
+{
+ "facts": 18,
+ "facts_of": 21,
+ "facts_doc": 18,
+ "checks": 9,
+ "checks_of": 10,
+ "failed": [
+  "act-bug"
+ ],
+ "missing_facts": [
+  "kabir-takes-bug",
+  "aarav-vidyut-tuesday",
+  "lunch-friday-one"
+ ],
+ "items": 12
+}

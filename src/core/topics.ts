@@ -10,6 +10,7 @@ export type TopicStatus =
   | "tentative" // has a tentative decision (agreed for now)
   | "open" // explicitly undecided (open question, no decision)
   | "discussing" // options on the table, nothing agreed yet
+  | "context" // no decision or question: facts, requirements or actions filed under it
   | "closed"; // nothing live left (everything rejected/resolved)
 
 export interface TopicView {
@@ -62,6 +63,9 @@ function view(topic: Topic, items: Item[]): TopicView {
   else if (questions.length) status = "open";
   else if (proposals.length) status = "discussing";
   else status = "closed";
+  const notes = items.filter((i) => ["requirement", "non_goal", "fact"].includes(i.kind) && (isLive(i) || i.status === "accepted"));
+  const actions = items.filter((i) => i.kind === "action_item" && i.status === "open");
+  if (status === "closed" && (notes.length || actions.length) && !decisions.some((d) => d.status === "rejected" || d.status === "superseded")) status = "context";
   return {
     topic,
     status,
@@ -72,8 +76,8 @@ function view(topic: Topic, items: Item[]): TopicView {
     replaced: decisions.filter((i) => i.status === "superseded"),
     questions,
     resolved: items.filter((i) => i.kind === "open_question" && i.status === "resolved"),
-    actions: items.filter((i) => i.kind === "action_item" && i.status === "open"),
-    notes: items.filter((i) => ["requirement", "non_goal", "fact"].includes(i.kind) && (isLive(i) || i.status === "accepted")),
+    actions,
+    notes,
     needsReview: items.filter((i) => i.confidence === "low" && !["rejected", "superseded", "dropped"].includes(i.status)),
     firstTs: topic.createdAt,
     lastTs: lastTs(items, topic.updatedAt),

@@ -1,0 +1,32 @@
+{"time": "00:00:05", "speaker": "Maelle", "text": "Thanks for making time, Ingrid, Bashir. Dov from engineering is with me. We have you until half past, so I'd like to hear how the pilot is going and what you need before you decide on the rollout."}
+{"time": "00:00:20", "speaker": "Ingrid", "text": "Overall good. The dispatch team uses the route board every day now. Three things are in the way of rolling it out to all six depots."}
+{"time": "00:00:33", "speaker": "Ingrid", "text": "First, single sign-on. Our IT policy says no separate passwords for anything new after January."}
+{"time": "00:00:42", "speaker": "Bashir", "text": "We're on Entra ID. SAML is fine, OIDC is fine. We just can't have local accounts."}
+{"time": "00:00:50", "speaker": "Dov", "text": "SAML is on the Enterprise plan today, it's in production with other customers. It isn't in the pilot tier, that's why you haven't seen it. I can turn it on for your tenant, I need your metadata URL."}
+{"time": "00:01:05", "speaker": "Bashir", "text": "I'll send the metadata URL today."}
+{"time": "00:01:09", "speaker": "Dov", "text": "Then I'll enable it by Monday."}
+{"time": "00:01:13", "speaker": "Ingrid", "text": "Second, the export. Finance needs the weekly delivery report as CSV split by depot. Right now it's one file for everything and someone splits it by hand every Friday, it takes her an hour."}
+{"time": "00:01:30", "speaker": "Dov", "text": "We don't have a per-depot export. I don't want to promise a date on the call. Let me look at it and I'll send you a timeline by next Wednesday."}
+{"time": "00:01:42", "speaker": "Ingrid", "text": "A timeline is fine. But I need it before we sign, not after."}
+{"time": "00:01:47", "speaker": "Maelle", "text": "Understood. Noted as a condition."}
+{"time": "00:01:51", "speaker": "Ingrid", "text": "Third is a bug. Twice last week a delivery showed as two stops on the driver's phone. Same address, same parcel."}
+{"time": "00:02:02", "speaker": "Dov", "text": "Was that after the order was edited in your warehouse system?"}
+{"time": "00:02:06", "speaker": "Bashir", "text": "Yes, both times the weight was corrected after the first sync."}
+{"time": "00:02:12", "speaker": "Dov", "text": "Then I know what it is. We treat the edit as a new order when the weight changes. That's a bug on our side. It's a small fix, it will be in next Tuesday's release."}
+{"time": "00:02:25", "speaker": "Ingrid", "text": "Good."}
+{"time": "00:02:28", "speaker": "Bashir", "text": "One question from our security people. Where is the data stored? We need it to stay in the EU."}
+{"time": "00:02:36", "speaker": "Dov", "text": "Your tenant is in Frankfurt. Backups, I believe, are also in the EU, but I'm not sure about the log archive. I need to check that, I don't want to guess."}
+{"time": "00:02:48", "speaker": "Bashir", "text": "Please do, in writing. We can't sign without it."}
+{"time": "00:02:53", "speaker": "Maelle", "text": "I'll get you a written answer on data residency. On the pilot itself: it ends on the thirtieth of November. With SSO and the fix still landing, would it help to extend?"}
+{"time": "00:03:07", "speaker": "Ingrid", "text": "Yes. We can't judge it properly before the SSO is in."}
+{"time": "00:03:11", "speaker": "Maelle", "text": "Then let's extend the pilot to December 14th, no charge."}
+{"time": "00:03:16", "speaker": "Ingrid", "text": "Agreed."}
+{"time": "00:03:19", "speaker": "Ingrid", "text": "What would six depots cost? Roughly."}
+{"time": "00:03:23", "speaker": "Maelle", "text": "Ballpark, if it were all six on Enterprise it would be somewhere around four thousand a month, but that's not a quote. I'll send a proper one once we know the depot export is in scope."}
+{"time": "00:03:37", "speaker": "Ingrid", "text": "Fine, don't hold me to that number either."}
+{"time": "00:03:41", "speaker": "Bashir", "text": "Could you also do an on-premise install? Just asking."}
+{"time": "00:03:45", "speaker": "Dov", "text": "No, we're cloud only. That's not something we offer."}
+{"time": "00:03:50", "speaker": "Bashir", "text": "Thought so."}
+{"time": "00:03:53", "speaker": "Maelle", "text": "So: SSO on by Monday, the duplicate stop fix in Tuesday's release, a timeline for the depot export by next Wednesday, a written answer on data residency, and the pilot runs to December 14th. Shall we talk again on the 3rd of December?"}
+{"time": "00:04:10", "speaker": "Ingrid", "text": "The 3rd works."}
+{"time": "00:04:13", "speaker": "Maelle", "text": "I'll send the invite."}

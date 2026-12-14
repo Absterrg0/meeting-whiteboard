@@ -5,7 +5,7 @@ An agent that joins a technical meeting and keeps a design doc and an architectu
 It takes the meeting as it happens: a transcript replayed in real time (any common export format), your microphone or a meeting tab's audio, or a bot that joins a Zoom / Google Meet / Teams call. From that it maintains:
 
 - a **design doc organised by topic**: a summary, requirements and constraints, the architecture, then one section per question the meeting worked on ("Delivery queue", "Secret storage"), each with its current answer and reason, open points, owners, and what was considered and turned down or replaced; plus open questions, action items and a changelog;
-- a **diagram** (Mermaid) of the design the team agreed on, with undecided parts drawn as TBD and rejected options never shown;
+- a **diagram** (Mermaid) of the design the team agreed on, with undecided parts drawn as TBD, the system as it exists today in its own style, and rejected options never shown;
 - an **audit trail**: every change is an event tied to the line that caused it, with a verbatim quote.
 
 ## Quick start
@@ -33,8 +33,10 @@ A sidebar holds the **Activity** feed (each change in plain words, with the quot
 ```bash
 pnpm dev                                    # server + Vite dev server with hot reload
 pnpm replay transcripts/adv-flipflop.jsonl  # headless run: prints each change, writes out/<run>/design-doc.md, state.json, events.jsonl
-pnpm eval --runs 2                          # replays every meeting with expected outcomes, grades, reports stability across runs
+pnpm eval --runs 2                          # replays every meeting with expected outcomes, grades, reports stability across runs (calls the model)
 pnpm test                                   # unit tests, no network
+pnpm typecheck                              # server and web types
+(cd asr && python -m pytest)                # speech worker tests, no model or network
 ```
 
 **Models.** Any Anthropic or OpenAI model, set as `<provider>/<model>`:
@@ -52,6 +54,39 @@ The same flags work on the CLI and the eval: `--model`, `--effort`, `--editor-mo
 **Meeting bot.** To have a bot join a Google Meet, Teams or Zoom call with real speaker names, run [Attendee](https://github.com/attendee-labs/attendee) in Docker on the same machine (about 15 minutes, mostly the build; no tunnel or public URL needed, because the app polls it). Step-by-step setup: [docs/live-sources.md → Meeting bot](docs/live-sources.md#meeting-bot-self-hosted-attendee). Without it, everything else works, including live mic and meeting-tab audio.
 
 Live sources (microphone, meeting tab, Recall.ai or Attendee bot) are described in [docs/live-sources.md](docs/live-sources.md).
+
+## Discord voice calls (local transcription)
+
+A separate service takes notes on Discord voice calls. Kurama's watcher calls `POST /meetings/start` on port 8790. A dedicated listen-only bot, Kakashi, joins the channel and receives each speaker's audio separately, under Discord's DAVE encryption. A local faster-whisper worker (large-v3-turbo, int8, 6 threads, Silero VAD) transcribes it, so each line carries the speaker's Discord name. The service checkpoints every 2 minutes and resumes after a restart. It runs in Docker Compose within 5 GB and 6 CPUs.
+
+By default a call gets its notes after it ends: one model call over the transcript writes a TL;DR, action items with owners and dates, decisions with their reasons, and open questions. Each decision and action item cites the transcript line behind it, and code checks that the quote is really there. A start request with `"doc": "live"` also gives that meeting the live doc: the lines feed the same session, scribe, editor and reducer as every other source, and the doc is corrected against the final transcript when the call ends.
+
+| Setting | Default | |
+|---|---|---|
+| `VOICE_DOC` | `off` | `live`: every meeting gets the live doc. |
+| `SUMMARY_MODEL`, `SUMMARY_EFFORT` | Sonnet 5.5, `medium` | The notes call. `SUMMARY_MODEL=off`: transcript only. |
+| `SUMMARY_FALLBACK_MODEL` | the provider's small model | Used after three failed attempts. |
+| `TEAM_TIMEZONE` | `UTC` | The day of the call, from which "Friday" becomes a date. |
+| `FINAL_ASR` | `full` | `gaps`: keep the live lines, transcribe only what the live pass missed. |
+| `ASR_BACKEND` | `local` | `groq`: Groq's hosted Whisper (turbo, then large-v3, then the local model), within its free tier. See [asr/README.md](asr/README.md). |
+| `LIVE_CLIP` | off | `pack`: batch everyone's speech into one request per clip (10 s wait, 1 s pause, 5 s minimum), as Groq's free tier needs. |
+| `EMPTY_TIMEOUT_SECONDS` | `120` | How long the bot stays in an empty channel. |
+| `LIVE_BATCH_SECONDS`, `LIVE_CONSOLIDATE_SECONDS` | `0.6`, `600` | The live doc's pace, for meetings that have it. |
+| `SCRIBE_PROMPT`, `SCRIBE_TOOLS`, `FINAL_CORRECTION` | `turn`, `separate`, `always` | Big batches: `batch`, `batched` and `retranscribed` with `LIVE_BATCH_SECONDS=100` and `LIVE_CONSOLIDATE_SECONDS=0` cut the live doc from about $2.20 to $0.62 per call-hour at the same checks ([LIVEDOC-BATCH.md](bench/asr/bakeoff/results/LIVEDOC-BATCH.md)). |
+| `VOCAB` | empty | Team terms and first names for the transcription. Set it on the server; this repo is public. |
+| `PUBLISH_OWNER_IDS` | `on` | `off`: no Discord user id in the published notes. |
+
+`pnpm eval:notes` grades the notes on the eval transcripts, with and without the live doc as input; `--dry-run` prints the calls and the estimated cost without making any; `--from out/eval-notes-<stamp>.json` grades notes a run already wrote and calls the judge only for notes that changed. Rollout and rollback: [docs/deploy-notes-first.md](docs/deploy-notes-first.md).
+
+- Plan, API and risks: [docs/discord-voice-plan.md](docs/discord-voice-plan.md)
+- Speed, memory and accuracy on English, Hindi and code-mixed speech: [docs/asr-benchmark.md](docs/asr-benchmark.md)
+- Setup: [docs/discord-voice-setup.md](docs/discord-voice-setup.md)
+
+```bash
+pnpm voice              # the service on :8790 (needs .env: MEETING_SECRET, DISCORD_BOT_TOKEN, a Python with faster-whisper)
+pnpm voice:demo --samples <dir>   # the whole pipeline without Discord: real transcription of recorded speakers
+docker compose up -d --build      # the same, packaged
+```
 
 ## How it works
 
@@ -114,8 +149,9 @@ Diagram components and edges carry a **basis**: the item ids that put them in th
 |---|---|
 | an accepted or tentative decision (decisions dominate other kinds) | shown |
 | ...and an open question about what it is ("which store?") | shown dashed as TBD |
+| accepted facts about today's system, and no rejected or superseded decision | shown solid in a separate "exists today" style |
 | only proposals | hidden (greyed under "show proposals") |
-| only rejected / superseded items, or only facts about today's system | gone |
+| any rejected or superseded decision and no live one, or nothing else | gone |
 
 ### The rules the scribe applies
 
@@ -205,6 +241,8 @@ src/agent/      scribe, editor, prompts, provider layer (Vercel AI SDK: Anthropi
 src/session.ts  scheduling, meeting clock, replay, simulated-live headless runs, human edits, outputs
 src/ingest/     transcript format detection and parsing
 src/live/       browser audio relay to OpenAI realtime transcription, meeting bots (Recall.ai / Attendee), tunnel
+src/voice/      Discord voice notes: the Kakashi bot, segmenter, live ASR client, checkpoints and sink, API on :8790
+asr/            local transcription worker (Python, faster-whisper + Silero VAD)     bench/asr/  its benchmark
 src/server.ts   HTTP API; SSE stream (full snapshot on connect, then small deltas: src/wire.ts)
 src/cli.ts      headless replay        src/eval.ts   multi-run eval with stability metrics
 web/            React UI               transcripts/, expected/   meetings and expected outcomes

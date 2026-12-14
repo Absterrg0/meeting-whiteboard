@@ -30,6 +30,8 @@ import type { ApplyFn, StepResult } from "./scribe.js";
 export interface EditorConfig {
   model: string;
   effort: Effort;
+  /** Team vocabulary block appended to the system prompt; "" for none. */
+  vocabulary?: string;
 }
 
 const Plan = z.object({
@@ -270,10 +272,11 @@ export class Editor {
 
     const res = await generateText({
       model: languageModel(this.ref),
-      instructions: { role: "system", content: EDITOR_PROMPT, providerOptions: CACHE_BREAKPOINT },
+      instructions: { role: "system", content: this.config.vocabulary ? `${EDITOR_PROMPT}\n\n${this.config.vocabulary}` : EDITOR_PROMPT, providerOptions: CACHE_BREAKPOINT },
       prompt: describeForEditor(input.state),
       output: Output.object({ schema: Plan }),
-      providerOptions: providerOptions(this.ref, this.config.effort),
+      // The system prompt keeps its cache breakpoint. The state is new on every run, so it is not cached.
+      providerOptions: providerOptions(this.ref, this.config.effort, { cache: false }),
       maxOutputTokens: 16000,
       abortSignal: input.signal,
     });

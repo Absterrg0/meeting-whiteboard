@@ -1,0 +1,12 @@
+{
+ "facts": 18,
+ "facts_of": 19,
+ "facts_doc": 19,
+ "checks": 11,
+ "checks_of": 11,
+ "failed": [],
+ "missing_facts": [
+  "retention-7"
+ ],
+ "items": 30
+}

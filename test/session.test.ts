@@ -120,10 +120,19 @@ describe("runHeadless (simulated live meeting)", () => {
     await runHeadless(meeting(6, 1), { agent: asAgent(burst) });
     expect(burst.edits).toBeLessThan(6);
 
-    // Facts and action items never affect the diagram.
+    // Facts describe today's system, which the diagram shows: they run the editor too.
     const facts = new FakeAgent((input) => recordLine(input), 0, true);
     await runHeadless(meeting(3), { agent: asAgent(facts) });
-    expect(facts.edits).toBe(1);
+    expect(facts.edits).toBe(3 + 1);
+
+    // Action items never affect the diagram.
+    const actions = new FakeAgent((input) => {
+      const u = input.fresh.at(-1)!;
+      input.apply({ name: "record_item", input: { id: `act-line-${u.idx}`, kind: "action_item", title: `Action ${u.idx}`, detail: u.text, status: "open", owner: u.speaker, ts: u.ts, quote: u.text } });
+      return { applied: 1 };
+    }, 0, true);
+    await runHeadless(meeting(3), { agent: asAgent(actions) });
+    expect(actions.edits).toBe(1);
 
     const quiet = new FakeAgent(undefined, 0, true);
     await runHeadless(meeting(3), { agent: asAgent(quiet) });

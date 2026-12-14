@@ -34,6 +34,25 @@ export interface SchedulePolicy {
   editorMaxWaitMs: number;
   /** Run a consolidation pass over the recent meeting this often (meeting seconds; 0 = off). */
   consolidateEverySec: number;
+  /**
+   * Close a batch early at a natural break: start the turn once no new line has arrived for this
+   * long (wall ms)... Absent or 0 = off (the batch waits the whole debounce).
+   */
+  batchPauseMs?: number;
+  /** ...but not before the batch has waited this long (wall ms). */
+  batchMinMs?: number;
+}
+
+/**
+ * When the scribe's next turn is due (wall ms), for a batch that started waiting at `opened` (its
+ * first line, or the end of the last turn if lines were pending then) and whose newest line arrived
+ * at `lastLine`. Without a pause rule: `opened + debounceMs`, as always. With one: earlier, once
+ * the meeting has paused for `batchPauseMs` after at least `batchMinMs` of waiting.
+ */
+export function batchDueAt(policy: Pick<SchedulePolicy, "debounceMs" | "batchPauseMs" | "batchMinMs">, opened: number, lastLine: number): number {
+  const full = opened + policy.debounceMs;
+  if (!policy.batchPauseMs) return full;
+  return Math.min(full, Math.max(Math.max(lastLine, opened) + policy.batchPauseMs, opened + (policy.batchMinMs ?? 0)));
 }
 
 export const DEFAULT_SCHEDULE: SchedulePolicy = {
@@ -45,12 +64,15 @@ export const DEFAULT_SCHEDULE: SchedulePolicy = {
 
 export type Role = "scribe" | "editor" | "consolidation" | "review" | "decider";
 
-/** Item changes that can affect the diagram or overview (action items and facts cannot). */
+/**
+ * Item changes that can affect the diagram or overview. Action items cannot. Facts can: they
+ * describe today's system, which the diagram shows in its own style.
+ */
 function affectsArchitecture(e: ChangeEvent, state: DocState): boolean {
   if (e.op === "set_meeting_info") return true;
   return e.targets.some((id) => {
     const kind = state.items[id]?.kind;
-    return kind !== undefined && kind !== "action_item" && kind !== "fact";
+    return kind !== undefined && kind !== "action_item";
   });
 }
 
@@ -176,6 +198,12 @@ export class MeetingSession extends EventEmitter {
   speed = 1;
   private timers: NodeJS.Timeout[] = [];
   private turnTimer: NodeJS.Timeout | null = null;
+  /** When the turn timer fires (wall ms). */
+  private turnTimerDue = 0;
+  /** When the open batch started waiting (wall ms): its first line, or the end of the last turn. */
+  private batchOpenedAt: number | null = null;
+  /** When the newest line arrived (wall ms). */
+  private lastLineAt = 0;
   private editorTimer: NodeJS.Timeout | null = null;
   private replayQueue: Utterance[] = [];
 
@@ -244,6 +272,7 @@ export class MeetingSession extends EventEmitter {
     const t = u.t ?? Math.max(this.meetingTime(), this.transcript.at(-1)?.t ?? 0);
     const utt: Utterance = { t, ts: formatTs(t), speaker: u.speaker, text: u.text, idx: this.transcript.length };
     this.transcript.push(utt);
+    this.lastLineAt = Date.now();
     this.emit("utterance", utt);
     this.changed();
     this.schedule();
@@ -264,16 +293,35 @@ export class MeetingSession extends EventEmitter {
     return n;
   }
 
+  /** Lines the scribe has handled (saved in checkpoints so a resumed meeting does not redo them). */
+  processedCount(): number {
+    return this.processed;
+  }
+
   pendingCount(): number {
     return this.transcript.length - this.processed;
   }
 
-  /** Start a live session (no replay): the clock runs in real time from 0. */
-  startLive() {
+  /** Start a live session (no replay): the clock runs in real time from `at` seconds (default 0). */
+  startLive(at = 0) {
     this.mode = "live";
     this.speed = 1;
+    this.clockBase = at;
     this.startClock();
     this.changed();
+  }
+
+  /**
+   * Resume a live meeting from a checkpoint (src/voice): rebuild the state from the event log,
+   * mark the lines the scribe had already handled, and restart the clock at meeting time `at`.
+   * Lines after `processed` are handled on the next turn.
+   */
+  restoreLive(checkpoint: { events: ChangeEvent[]; transcript: Utterance[]; processed: number; at: number }) {
+    this.loadRecorded(checkpoint.events, checkpoint.transcript);
+    this.processed = Math.min(checkpoint.processed, this.transcript.length);
+    this.gatedUpTo = this.processed;
+    this.startLive(checkpoint.at);
+    this.schedule();
   }
 
   /** Replay a transcript against the meeting clock at `speed`x real time. */
@@ -359,6 +407,31 @@ export class MeetingSession extends EventEmitter {
     return this.finishing;
   }
 
+  /**
+   * After a call: correct the record built live against a more accurate re-transcription of the
+   * same audio, instead of rebuilding it. The session must hold the live state (restoreLive or
+   * loadRecorded). The final transcript replaces the live one, so every correction is grounded
+   * in it; one review-model pass fixes misheard names and values and adds what the live pass
+   * missed (FINAL_INSTRUCTIONS); then the editor brings the diagram and overview in line.
+   * Nothing from the live record is dropped unless the final transcript contradicts it.
+   */
+  async correctFromFinal(final: Utterance[]): Promise<void> {
+    this.transcript = final.map((u, idx) => ({ ...u, idx }));
+    this.processed = this.transcript.length;
+    this.gatedUpTo = this.processed;
+    this.clockBase = Math.max(this.clockBase, this.transcript.at(-1)?.t ?? 0);
+    this.persistAll();
+    if (this.transcript.length && !this.disposed) {
+      await this.whenIdle("agent");
+      await this.runAgent("final");
+    }
+    if (this.agent.edit && !this.disposed) {
+      await this.whenIdle("editor");
+      await this.runEditor();
+    }
+    this.changed();
+  }
+
   /** Processes every pending line (used by finish and headless runs). */
   async drain() {
     this.forceTurns = true;
@@ -414,12 +487,24 @@ export class MeetingSession extends EventEmitter {
   }
 
   private schedule() {
-    if (this.disposed || this.manual || this.agentBusy || this.turnTimer || this.pendingCount() === 0 || this.isGated()) return;
-    const wait = this.status === "running" ? this.policy.debounceMs : 0;
+    if (this.disposed || this.manual || this.agentBusy || this.pendingCount() === 0 || this.isGated()) return;
+    const now = Date.now();
+    let due = now;
+    if (this.status === "running") {
+      this.batchOpenedAt ??= now;
+      due = batchDueAt(this.policy, this.batchOpenedAt, this.lastLineAt);
+    }
+    // Without a pause rule the due time never moves, so a line that arrives while the timer runs
+    // leaves it alone (as before); with one, each line pushes the pause deadline back.
+    if (this.turnTimer) {
+      if (this.turnTimerDue === due) return;
+      clearTimeout(this.turnTimer);
+    }
+    this.turnTimerDue = due;
     this.turnTimer = setTimeout(() => {
       this.turnTimer = null;
       if (!this.agentBusy) void this.runTurn();
-    }, wait);
+    }, Math.max(0, due - now));
   }
 
   private markEditorDirty(sinceT: number) {
@@ -458,14 +543,16 @@ export class MeetingSession extends EventEmitter {
     return this.runAgent("batch");
   }
 
-  private async runAgent(mode: "batch" | "review"): Promise<Utterance[]> {
+  private async runAgent(mode: "batch" | "review" | "final"): Promise<Utterance[]> {
     if (this.disposed) return [];
     this.agentBusy = true;
+    // Lines that arrive from now on wait for the next batch, which opens when this turn ends.
+    this.batchOpenedAt = null;
     const fresh = mode === "batch" ? this.transcript.slice(this.processed) : [];
     const upTo = this.transcript.length;
     const transcript = this.transcript.slice(0, upTo);
     const meetingTime = transcript.at(-1)?.t ?? 0;
-    const label = mode === "batch" ? `${fresh[0]?.ts}–${fresh.at(-1)?.ts}` : "End-of-meeting review";
+    const label = mode === "batch" ? `${fresh[0]?.ts}–${fresh.at(-1)?.ts}` : mode === "final" ? "Correction from the final transcript" : "End-of-meeting review";
     const notices = this.notices.splice(0);
     let itemsChanged = false;
     const appliedNow: string[] = [];
@@ -513,10 +600,10 @@ export class MeetingSession extends EventEmitter {
           appliedNow.push(e.summary);
           appliedEvents.push(e);
           if (affectsArchitecture(e, this.state)) itemsChanged = true;
-          if (mode === "review") this.notices.push(`[review] ${e.summary}`);
+          if (mode !== "batch") this.notices.push(`[${mode}] ${e.summary}`);
         }),
       });
-      this.charge(mode === "review" ? "review" : "scribe", result.usage);
+      this.charge(mode === "batch" ? "scribe" : "review", result.usage);
       if (mode === "batch") {
         this.processed = upTo;
         this.metrics.turnSeconds.push((performance.now() - started) / 1000);
@@ -804,6 +891,14 @@ export class MeetingSession extends EventEmitter {
     this.log.push({ at: new Date().toISOString(), ts: formatTs(this.meetingTime()), kind, message });
   }
 
+  /** Rewrites every output file from the state and the whole event log. */
+  persistAll() {
+    if (!this.outDir) return;
+    writeFileSync(join(this.outDir, "design-doc.md"), this.markdown());
+    writeFileSync(join(this.outDir, "state.json"), JSON.stringify(this.state, null, 2));
+    writeFileSync(join(this.outDir, "events.jsonl"), this.events.map((e) => JSON.stringify(e)).join("\n") + (this.events.length ? "\n" : ""));
+  }
+
   private persist(newEvents: ChangeEvent[]) {
     if (!this.outDir) return;
     writeFileSync(join(this.outDir, "design-doc.md"), this.markdown());
@@ -878,5 +973,24 @@ export async function runHeadless(
     opts.onBatch?.(s);
   }
   await s.finish();
+  return s;
+}
+
+/**
+ * The final pass for a recorded call: start from the live record (its event log, replayed over
+ * the live transcript) and correct it against the final transcript (correctFromFinal). Writes
+ * design-doc.md, state.json and events.jsonl to <outDir>/<id>. The live events are kept, so the
+ * audit trail runs from the first live change to the last correction.
+ */
+export async function runFinalCorrection(
+  live: { events: ChangeEvent[]; transcript: Utterance[] },
+  final: Utterance[],
+  opts: Omit<SessionOptions, "manual" | "reviewOnFinish">,
+): Promise<MeetingSession> {
+  const s = new MeetingSession({ ...opts, manual: true, reviewOnFinish: false });
+  // Copies: replay marks undone events, and the live session's objects stay untouched.
+  s.loadRecorded(live.events.map((e) => ({ ...e })), live.transcript);
+  s.setClock(live.transcript.at(-1)?.t ?? 0);
+  await s.correctFromFinal(final);
   return s;
 }

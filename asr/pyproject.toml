@@ -1,0 +1,19 @@
+[project]
+name = "meeting-asr"
+version = "0.1.0"
+description = "Local transcription worker for meeting-whiteboard's Discord voice notes"
+requires-python = ">=3.10"
+dependencies = [
+  "faster-whisper==1.2.1",
+  "numpy>=1.26",
+]
+
+[project.optional-dependencies]
+bench = ["jiwer>=3.0", "soundfile>=0.12", "pyarrow>=15", "huggingface_hub>=0.24"]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["meeting_asr"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
