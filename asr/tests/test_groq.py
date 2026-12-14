@@ -288,7 +288,7 @@ def test_a_clip_with_two_speakers_is_one_request_split_back(tmp_path):
     assert len(eng.client.calls) == 1
     model, sec, prompt, words = eng.client.calls[0]
     assert model == "turbo" and words and sec == pytest.approx(1.5 + 0.3 + 0.5 + 1.0 + 2.0, abs=0.1)
-    assert prompt == "KNOWIDEA call. Terms: Kurama. earlier words"
+    assert prompt == "KNOWIDEA call. earlier words"
     assert {p["speaker"]: p["text"] for p in r["parts"]} == {"a": "first speaker", "b": "second speaker"}
     assert r["backend"] == "turbo" and r["budget"]["stretch"] == 1.0
 
@@ -314,11 +314,11 @@ def test_overflow_to_large_v3_then_the_local_fallback(tmp_path):
         eng.transcribe_clip([("a", [tone(2)])])
 
 
-def test_decode_window_is_groq_with_the_terms_and_falls_back(tmp_path):
+def test_decode_window_is_groq_with_the_prompt_line_and_falls_back(tmp_path):
     eng, local = engine(tmp_path)
     lang, _p, segs = eng.decode_window(tone(3), None, "KNOWIDEA call.", timestamps=False)
     assert segs == [(0.0, 3.0, "from turbo")] and lang == "en"
-    assert eng.client.calls[-1][2] == "KNOWIDEA call. Terms: Kurama."
+    assert eng.client.calls[-1][2] == "KNOWIDEA call."
 
 
 def test_local_clip_transcribes_each_speaker(tmp_path):

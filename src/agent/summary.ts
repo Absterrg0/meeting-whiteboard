@@ -193,6 +193,7 @@ Decide what kind of call it was and shape the key points for it:
 ## Action items
 - A task for after the call. Include a task that was agreed but that nobody took, with owner null.
 - owner: the person's name exactly as it appears in the transcript. Only who the transcript says: never guess. When someone declined a task, they are not its owner.
+- When one person suggests that someone else do a task ("you could ask them...", "maybe you should..."), the owner is the person addressed, never the person who suggested it. If it is unclear who was addressed, owner null.
 - due: the day or date as it was said, in English ("Friday", "tomorrow", "12 December", "end of next week"). null if none was said. Do not turn it into a calendar date; code does that.
 - dueSaid: the same words copied from the transcript in its own language and script. null if none.
 - One entry per task.
