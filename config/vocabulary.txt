@@ -1,8 +1,8 @@
 # Team vocabulary (asr/meeting_asr/vocab.py for Whisper, src/agent/vocab.ts for the doc agents).
 #
-# "prompt:" lines become Whisper's initial prompt. Write it the way the calls sound: Hindi in
-# Devanagari with English terms in Latin script. That style is what Whisper copies, so a
-# code-mixed prompt keeps English terms in Latin script instead of transliterating them.
+# "prompt:" lines become Whisper's initial prompt. Write it the way the calls sound. Groq gets
+# only this line (Groq has no hotwords), so name the people and products the team says most.
+# A plain English sentence beat a Hindi line plus a term list on the 2026-12-14 team call.
 #
 # Every other line is one term (a name, product or jargon), in its canonical spelling. Terms are
 # passed to Whisper as hotwords, in this order, until about 300 characters, so the most
@@ -11,30 +11,41 @@
 # them so they write the canonical name. VOCAB in .env adds terms in the same format,
 # separated by commas, ahead of this list.
 
-prompt: KNOWIDEA team call. आज हम Kurama bot, deploy pipeline और Discord voice के बारे में बात करेंगे।
+prompt: Parv, Gurneesh and Brian from KnowIdea talk about Knowy, the MCP server, Kurama and Kakashi.
 
-OpenClaw = open-claw | open claw | open clause | open clause session | OpenClaw's
+# People and products first. The local model gets about the first 300 characters of terms as
+# hotwords; Groq gets only the prompt line. Misheard forms are from the 2026-12-14 team call.
+Knowy = KnowI (when it names Knowy, not KnowIdea) | Knowee | Knowydea | Novi | Noe | Nui | Noi | NOI | Nome | Numi | Nune | Noree | Nodee | Noe's | KnowE | Loni | Lelong | Nolim
+KnowIdea = KNOWIDEA | know idea | no idea (when it names the company) | knowidea
+Parv = Paul (when it names Parv) | Harp
+Gurneesh = Gurdish | Rajesh | Kournish | Garnish | Garniche | Garnis | Garnesh | Gernieft | Garnetian | Goldish | Gurnish | Kurnish | Ganesha | British (when it names Gurneesh)
+Brian
+Piyush
+Yatharth
+Simanta
 Kurama = add Kurama | at Kurama | Corama | Karama
-Kakashi = Kakashi bot | kakashi
+Kakashi = Kakashi bot | kakashi | Pekashi
+MCP = NSE | NCP | PNCP
+FDE = FBE | FTP agent | FD agent
+Claude = Cloud (when it names Anthropic's model) | Cloddr | clod
+Saturn
+Modal
+Supabase
+Granola
+Hermes
+use case = news case | new space (when it means a use case)
+Llama = Laya | Laya MLX
+OpenClaw = open-claw | open claw | open clause | open clause session | OpenClaw's
 T3 Code = T3 codes | T3 code | T-3 code | tea three code | T3 instances
 Claude Code = cloud code | clod code | claude code
 Codex = codec | codecs | code x
 Maritime = maritime | Maritime box
-hp-2 = HP2 | HP 2 | h p 2
-hp-3 = HP3 | HP 3 | h p 3
-hp-4 = HP4 | HP 4 | h p 4
-hp-5 = HP5 | HP 5 | h p 5
-KnowIdea = KNOWIDEA | know idea | no idea (when it names the company) | knowidea
-Discord
+KnowStack = knowstack | new stack (when it names the skills repo)
 GitHub = Git Hub | GitHub Haps (GitHub app) | GitHub apps
 Vercel = Versal | Vercell | Purcell
+Discord
 Linear
-kurama-jobs
-meeting-whiteboard
-faster-whisper
-Whisper
 pull request
-Docker Compose
+Whisper
 TypeScript
-Node.js
 API

@@ -87,13 +87,12 @@ class GroqEngine(Engine):
     # ---------- prompt ----------
 
     def base_prompt(self) -> Optional[str]:
-        """The vocabulary's prompt line plus its terms: what kept English terms in Latin script and
-        Hindi in Devanagari in the bake-off (Groq has no hotwords)."""
-        base = self.vocab.initial_prompt("") or ""
-        terms = self.vocab.hotwords
-        if terms and self.vocab.prompt:
-            base = f"{base} Terms: {terms}."
-        return base.strip() or None
+        """The vocabulary's prompt line alone, or "Terms: ..." when there is none. Groq has no
+        hotwords. A "Terms:" list after the prompt line made Whisper copy the list into the text:
+        replaying 51 clips of the 2026-12-14 team call, the line plus the list leaked 4 to 14
+        times and dropped a speaker once, while one plain sentence naming the people and products
+        leaked none and cut misheard "Knowy" from 40 to 6."""
+        return (self.vocab.initial_prompt("") or "").strip() or None
 
     # ---------- budget ----------
 
