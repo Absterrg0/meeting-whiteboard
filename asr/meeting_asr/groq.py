@@ -5,12 +5,17 @@ Measured in bench/asr/bakeoff (results/REPORT.md and results/GROQ-BUDGET.md): wh
 with language=en and the vocabulary prompt keeps more of a code-mixed call than the local model,
 in about a third of a second per request, with almost no local CPU.
 
-The free tier limits each model separately: 20 requests a minute, 2,000 a day, 7,200 audio
-seconds an hour and 28,800 a day, and each request is billed as at least 10 s. The daily request
-limit is a bucket that refills continuously (one request every 43.2 s: x-ratelimit-reset-requests
-grows by 43.2 s per request), not a window that resets at a fixed hour. The audio limits are
-taken to work the same way. Bursts are counted more tightly than a sliding minute, so requests
-are kept 3.1 s apart.
+The free tier limits each model separately: 20 requests a minute, a number of requests a day,
+7,200 audio seconds an hour and 28,800 a day, and each request is billed as at least 10 s. The
+daily request limit was 2,000 when this was measured (7 December 2026) and 100 on 15 December
+(x-ratelimit-limit-requests), so the ledger takes it from every reply. It is a bucket that refills
+continuously (x-ratelimit-reset-requests grows by a day / limit per request), not a window that
+resets at a fixed hour. The audio limits are taken to work the same way. Bursts are counted more
+tightly than a sliding minute, so requests are kept 3.1 s apart.
+
+At 100 requests a day the audio, not the requests, has to fill each request: a request may hold
+minutes of audio (Groq takes files up to 25 MB), so the live clips are about a minute and a half
+and the pass after the call sends up to ten minutes at a time.
 
 `RateLedger` keeps those buckets in a small JSON file under a lock, so every process and every
 restart sees the same budget, and corrects them from the response headers and from a 429's
@@ -45,8 +50,9 @@ log = logging.getLogger("meeting_asr")
 API = "https://api.groq.com/openai/v1/audio/transcriptions"
 MODELS = {"turbo": "whisper-large-v3-turbo", "large-v3": "whisper-large-v3"}
 
-# The free tier, per model.
-LIMITS = {"rpm": 20, "rpd": 2000, "ash": 7200, "asd": 28800}
+# The free tier, per model. "rpd" is only the starting guess: every reply's
+# x-ratelimit-limit-requests replaces it (2,000 on 7 December 2026, 100 on 15 December).
+LIMITS = {"rpm": 20, "rpd": 100, "ash": 7200, "asd": 28800}
 MIN_BILLED_SEC = 10.0
 MIN_SPACING_SEC = 3.1
 # Seconds for a bucket to refill completely.
@@ -83,7 +89,8 @@ class RateLedger:
         self.limits = dict(LIMITS, **(limits or {}))
         self.clock = clock
 
-    # state: {model: {"t": ts, "rpd": n, "ash": s, "asd": s, "recent": [ts...]}}
+    # state: {model: {"t": ts, "rpd": n, "ash": s, "asd": s, "recent": [ts...], "rpd_limit": n}}
+    # rpd_limit: the daily request limit Groq last reported for the model.
     def _load(self) -> dict:
         try:
             return json.loads(self.path.read_text())
@@ -95,11 +102,14 @@ class RateLedger:
         tmp.write_text(json.dumps(st))
         os.replace(tmp, self.path)
 
+    def _limit(self, m: dict, k: str) -> float:
+        return float(m.get("rpd_limit") or self.limits["rpd"]) if k == "rpd" else self.limits[k]
+
     def _model(self, st: dict, model: str, now: float) -> dict:
         m = st.setdefault(model, {"t": now, "rpd": self.limits["rpd"], "ash": self.limits["ash"], "asd": self.limits["asd"], "recent": []})
         dt = max(0.0, now - m["t"])
         for k in ("rpd", "ash", "asd"):
-            m[k] = min(self.limits[k], m[k] + dt * self.limits[k] / PERIOD[k])
+            m[k] = min(self._limit(m, k), m[k] + dt * self._limit(m, k) / PERIOD[k])
         m["t"] = now
         m["recent"] = [t for t in m["recent"] if now - t < 60]
         return m
@@ -122,10 +132,10 @@ class RateLedger:
             if len(m["recent"]) >= self.limits["rpm"]:
                 waits.append((sorted(m["recent"])[-self.limits["rpm"]] + 60.5 - now, "rpm"))
         for k, need in (("rpd", 1.0), ("ash", billed), ("asd", billed)):
-            keep = self.margin * self.limits[k] if k != "ash" else 0.0
+            keep = self.margin * self._limit(m, k) if k != "ash" else 0.0
             short = need + keep - m[k]
             if short > 0:
-                waits.append((short * PERIOD[k] / self.limits[k], k))
+                waits.append((short * PERIOD[k] / self._limit(m, k), k))
         return max(waits)
 
     def reserve(self, model: str, billed: float, max_wait: float, sleep=time.sleep) -> float:
@@ -156,7 +166,7 @@ class RateLedger:
             st = self._load()
             m = self._model(st, model, self.clock())
             self._save(st)
-            return max(0.0, min(m["rpd"] / self.limits["rpd"], m["asd"] / self.limits["asd"]))
+            return max(0.0, min(m["rpd"] / self._limit(m, "rpd"), m["asd"] / self.limits["asd"]))
 
     def sync(self, model: str, headers: Dict[str, str], error: str = "") -> None:
         """Corrects the buckets from what Groq said: the remaining requests in every response,
@@ -166,6 +176,9 @@ class RateLedger:
             now = self.clock()
             st = self._load()
             m = self._model(st, model, now)
+            lim = h.get("x-ratelimit-limit-requests")
+            if lim and lim.isdigit() and int(lim) > 0:
+                m["rpd_limit"] = float(lim)
             rem = h.get("x-ratelimit-remaining-requests")
             if rem and rem.isdigit():
                 m["rpd"] = float(rem)
@@ -181,7 +194,11 @@ class RateLedger:
         with self._locked():
             st = self._load()
             now = self.clock()
-            return {k: {b: round(self._model(st, k, now)[b], 1) for b in ("rpd", "ash", "asd")} for k in list(st)}
+            out = {}
+            for k in list(st):
+                m = self._model(st, k, now)
+                out[k] = {**{b: round(m[b], 1) for b in ("rpd", "ash", "asd")}, "rpd_limit": self._limit(m, "rpd")}
+            return out
 
 
 # ---------- one request ----------
@@ -261,7 +278,8 @@ class GroqClient:
             req = urllib.request.Request(self.api, data=body, method="POST", headers={"Authorization": f"Bearer {self.key}", "Content-Type": content_type, "User-Agent": "kakashi-asr/1.0"})
             t0 = time.time()
             try:
-                with self._open(req, timeout=self.timeout) as r:
+                # minutes of audio take longer to upload and transcribe than one window
+                with self._open(req, timeout=max(self.timeout, 30.0 + audio.size / SAMPLE_RATE / 5)) as r:
                     status, headers, payload = r.status, dict(r.headers), r.read()
             except urllib.error.HTTPError as e:
                 status, headers, payload = e.code, dict(e.headers or {}), e.read()

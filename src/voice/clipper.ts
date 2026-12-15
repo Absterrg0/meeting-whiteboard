@@ -1,12 +1,14 @@
 /**
  * Live clips: utterances batched into fewer, longer transcription requests.
  *
- * Groq's free tier bills every request as at least 10 s of audio and allows 2,000 requests a day
- * per model, so one request per utterance (most are 1 to 5 s) uses the day up in about three
- * call-hours. A clip holds several utterances, and in "pack" mode several speakers: the worker
+ * Groq's free tier bills every request as at least 10 s of audio and allows only so many requests
+ * a day per model: 2,000 when the clip rules were measured (bench/asr/bakeoff/groq_policy.py),
+ * 100 on 15 December 2026, when 10 s clips (about 350 requests a call-hour) ran out 33 minutes
+ * into a call. A clip holds several utterances, and in "pack" mode several speakers: the worker
  * puts each speaker's speech in one request and splits the words back by their timestamps
- * (asr/meeting_asr/backend.py). Measured on the bake-off calls in bench/asr/bakeoff/groq_policy.py,
- * which implements the same rules.
+ * (asr/meeting_asr/backend.py). The default clip is now about a minute and a half of the call
+ * (40 to 60 requests a call-hour). The live notes are written every LIVE_BATCH_SECONDS (100 s),
+ * so they are no later; the live transcript arrives in bigger steps.
  *
  * A clip is sent when the first of these happens:
  *  - it holds `maxSec` of audio;
@@ -15,7 +17,7 @@
  *  - nobody in it has spoken for `pauseSec`, and it holds at least `minSec` of speech;
  *  - the next utterance would take it past `hardSec` (it goes into the next clip).
  * `stretch` multiplies both waits and minSec; the worker raises it as the day's free budget runs
- * low (measured: 2x brings a call-hour from 322 requests to 196; past 2x the audio limit binds).
+ * low.
  */
 import { BYTES_PER_SEC } from "./audio.js";
 import type { SpeechSegment } from "./segmenter.js";
@@ -34,17 +36,23 @@ export interface ClipPolicy {
   speakerGapSec: number;
 }
 
-/** The measured default (bench/asr/bakeoff/results/GROQ-BUDGET.md). */
+/**
+ * The default: a clip closes 90 s after its first word, at 150 s of audio (the worker's
+ * ASR_GROQ_MAX_REQUEST_SEC), or at a 1 s pause once it holds 60 s of speech.
+ */
 export const DEFAULT_CLIP_POLICY: ClipPolicy = {
   mode: "pack",
-  maxSec: 28,
-  waitSec: 10,
+  maxSec: 150,
+  waitSec: 90,
   pauseSec: 1,
-  minSec: 5,
-  tinyWaitSec: 20,
-  hardSec: 28,
+  minSec: 60,
+  tinyWaitSec: 90,
+  hardSec: 150,
   speakerGapSec: 1,
 };
+
+/** The most audio one live request may hold (Groq's 25 MB file limit is about 13 minutes). */
+export const MAX_CLIP_SEC = 600;
 
 export interface ClipItem<R = unknown> {
   seg: SpeechSegment;
@@ -158,7 +166,7 @@ export function clipPolicyFromEnv(env: Record<string, string | undefined>): Clip
   };
   const pause = env.LIVE_CLIP_PAUSE_SECONDS?.trim();
   const d = DEFAULT_CLIP_POLICY;
-  const hard = Math.min(28, n("LIVE_CLIP_MAX_SECONDS", d.maxSec));
+  const hard = Math.min(MAX_CLIP_SEC, n("LIVE_CLIP_MAX_SECONDS", d.maxSec));
   return {
     mode,
     maxSec: hard,

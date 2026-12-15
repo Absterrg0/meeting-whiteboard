@@ -103,7 +103,7 @@ async function main() {
   const clip = clipPolicyFromEnv(env);
   const backend = env.ASR_BACKEND?.trim().toLowerCase() === "groq" ? `Groq (${env.ASR_GROQ_MODELS ?? "turbo,large-v3"}, fallback ${env.ASR_FALLBACK ?? "local"})` : "local";
   log("info", `speech-to-text: ${backend}; live ${clip ? `clips (${clip.mode}, ${clip.waitSec} s wait, ${clip.maxSec} s max${clip.pauseSec !== null ? `, close at a ${clip.pauseSec} s pause` : ""})` : "one request per utterance"}; after the call ${finalAsrMode(env.FINAL_ASR)}`);
-  if (backend !== "local" && !clip) log("warn", "ASR_BACKEND=groq without LIVE_CLIP: one request per utterance uses Groq's free day up in about 3 call-hours; set LIVE_CLIP=pack");
+  if (backend !== "local" && !clip) log("warn", "ASR_BACKEND=groq without LIVE_CLIP: one request per utterance uses Groq's free day up within the first call; set LIVE_CLIP=pack");
   const policy = policyFromEnv(env);
   if (!policy.guildId) log("warn", "DISCORD_GUILD_ID is not set: any guild Kakashi is in can be recorded");
 
