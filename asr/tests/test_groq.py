@@ -137,6 +137,28 @@ def test_split_words_keeps_whole_segments_and_splits_one_that_crosses_a_gap():
     assert split_words({"text": " Hello there. "}, [Part("a", 0, 2)]) == {"a": "Hello there."}
 
 
+def test_a_first_word_timed_early_into_the_gap_stays_with_its_speaker():
+    # b's first word "let" starts in the silence after a and its middle is nearer a's end.
+    layout = [Part("a", 0.0, 2.0), Part("b", 3.0, 5.0)]
+    body = {
+        "text": "...",
+        "segments": [{"start": 0.0, "end": 5.0, "text": " Yep, makes sense. Let me send this."}],
+        "words": [
+            {"word": "Yep,", "start": 0.2, "end": 0.6},
+            {"word": "makes", "start": 0.8, "end": 1.2},
+            {"word": "sense.", "start": 1.3, "end": 1.9},
+            {"word": "Let", "start": 2.0, "end": 2.9},
+            {"word": "me", "start": 3.1, "end": 3.3},
+            {"word": "send", "start": 3.4, "end": 3.8},
+            {"word": "this.", "start": 3.9, "end": 4.4},
+        ],
+    }
+    assert split_words(body, layout) == {"a": "Yep, makes sense.", "b": "Let me send this."}
+    # a's last word stretched into the silence is still a's: it began in a's audio
+    body["words"][2] = {"word": "sense.", "start": 1.6, "end": 2.6}
+    assert split_words(body, layout)["a"] == "Yep, makes sense."
+
+
 def test_groups_cap_each_request_at_30_seconds():
     g = _groups([("a", [tone(12)]), ("b", [tone(12)]), ("c", [tone(10)])])
     assert [[k for k, _ in grp] for grp in g] == [["a", "b"], ["c"]]
@@ -369,6 +391,27 @@ def test_build_engine_groq_loads_no_model(tmp_path):
     assert eng.stretch_table == [(0.4, 1.0), (0.0, 3.0)]
     eng = build_engine({**env, "ASR_FALLBACK": "local"})
     assert eng._fallback_factory is not None and eng._fallback is None  # loaded only when needed
+    assert eng.live_fallback
+    eng = build_engine({**env, "ASR_FALLBACK": "final"})
+    assert eng._fallback_factory is not None and not eng.live_fallback
+
+
+def test_final_fallback_keeps_live_clips_for_the_pass_after_the_call(tmp_path):
+    class Final(FakeLocal):
+        def decode_window(self, audio, preset, prompt, timestamps=True):
+            self.calls += 1
+            return "en", 1.0, [(0.0, audio.size / SAMPLE_RATE, "from local")]
+
+    local = Final()
+    eng = GroqEngine(FakeClient(tmp_path, {"turbo", "large-v3"}), models=["turbo", "large-v3"], fallback=lambda: local, live_fallback=False)
+    eng.vad = lambda audio, vad: [(0, audio.size)]
+    # live: the clip fails, so Node keeps its utterances for the pass after the call
+    with pytest.raises(BudgetExhausted):
+        eng.transcribe_clip([("a", [tone(2)])])
+    assert local.calls == 0
+    # after the call: the local model takes what Groq cannot
+    _lang, _p, segs = eng.decode_window(tone(3), None, None)
+    assert segs == [(0.0, 3.0, "from local")] and local.calls == 1
 
 
 def test_a_second_key_takes_each_model_before_the_next_model(tmp_path):

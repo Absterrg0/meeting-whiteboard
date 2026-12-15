@@ -117,9 +117,19 @@ export interface MeetingManifest {
     retranscribed?: number;
     /** Why the final transcription pass failed, when the live lines stood in for it. */
     asrError?: string | null;
+    /** Recorded speech that has no line in the transcript, because the final pass failed. */
+    missing?: MissingSpeech | null;
   } | null;
   outputs: MeetingOutputs;
   /** Model spend so far (absent in older manifests). */
   usage?: MeetingUsage;
   error: string | null;
+}
+
+/** Recorded speech the transcript lacks: how much, and the call seconds it falls between. */
+export interface MissingSpeech {
+  utterances: number;
+  speechSec: number;
+  fromSec: number;
+  toSec: number;
 }

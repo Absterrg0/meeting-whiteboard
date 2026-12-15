@@ -20,6 +20,11 @@ export interface PublicMeta {
   model: { doc: string | null; transcription: string | null };
   /** Why there is no doc (no model key, nothing said), or null. */
   docNote: string | null;
+  /**
+   * Recorded speech that is not in the transcript (the final transcription failed): how many
+   * seconds of speech, between which seconds of the call. Absent or null when nothing is missing.
+   */
+  missing?: { speechSec: number; fromSec: number; toSec: number } | null;
   lines: number;
   /** Which of the optional files exist next to meta.json (summary: absent before summaries existed). */
   files: { doc: boolean; state: boolean; events: boolean; diagram: boolean; transcript: boolean; summary?: boolean };

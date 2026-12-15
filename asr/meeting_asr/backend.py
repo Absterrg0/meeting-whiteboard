@@ -5,7 +5,10 @@ ASR_BACKEND=local (default): the local faster-whisper Engine, as before.
 ASR_BACKEND=groq: `GroqEngine`. Each window goes to Groq's hosted Whisper (meeting_asr.groq):
 first ASR_GROQ_MODELS[0] (whisper-large-v3-turbo), then the next model, which has its own free
 budget, when the first one's is used up (ASR_GROQ_MODELS=turbo,large-v3), then the local engine
-as the last resort (ASR_FALLBACK=local), loaded only when it is first needed. With several keys
+as the last resort, loaded only when it is first needed: for live clips and the pass after the call
+(ASR_FALLBACK=local), or only for the pass after the call (ASR_FALLBACK=final). With "final", a
+live clip that Groq cannot take fails and its utterances wait for the pass after the call, so
+the local model never competes with the call for a small box's CPU. With several keys
 (GROQ_API_KEY, GROQ_API_KEY_2, ...: one per Groq account, each with its own free budget), each
 model is tried on every key before the next model: turbo on key 1, turbo on key 2, then large-v3.
 
@@ -60,6 +63,7 @@ class GroqEngine(Engine):
         fallback: Optional[Callable[[], Engine]] = None,
         max_wait: float = 15.0,
         stretch: Sequence[Tuple[float, float]] = ((0.0, 1.0),),
+        live_fallback: bool = True,
     ):
         # One client per Groq key (account); each has its own ledger and budget.
         self.clients = list(client) if isinstance(client, (list, tuple)) else [client]
@@ -74,6 +78,7 @@ class GroqEngine(Engine):
         self.model_name = "groq:" + ",".join(self.models) + keys + (",local" if fallback else "")
         self.load_sec = 0.0
         self._fallback_factory = fallback
+        self.live_fallback = live_fallback
         self._fallback: Optional[Engine] = None
         self._fallback_lock = threading.Lock()
         self.stats: Dict[str, float] = {"requests": 0, "billed_sec": 0.0, "fallbacks": 0}
@@ -207,9 +212,9 @@ class GroqEngine(Engine):
                     out[key]["text"] = f'{out[key]["text"]} {strip_leak(texts.get(key, ""), self.vocab)}'.strip()
                     out[key]["language"] = lang
             else:
-                eng = self.local()
+                eng = self.local() if self.live_fallback else None
                 if eng is None:
-                    raise BudgetExhausted("Groq's free budget is used up and there is no local fallback")
+                    raise BudgetExhausted("Groq's free budget is used up and there is no live fallback")
                 self.stats["fallbacks"] += 1
                 backends.append("local")
                 for key, spans in group:
