@@ -18,6 +18,7 @@ import type { PublicEvidence, PublicLine, PublicMeta, PublicSummary, ShareData }
 import { Avatar, Doc, type DocSnapshot } from "../Doc";
 import { shortTs } from "../format";
 import { useLiveMeeting, type LiveState } from "./live";
+import { missingText } from "./missing";
 
 function useSystemTheme(): boolean {
   const mq = typeof window !== "undefined" ? window.matchMedia?.("(prefers-color-scheme: dark)") : undefined;
@@ -64,6 +65,7 @@ function MetaBits({ meta }: { meta: PublicMeta }) {
   if (meta.channel) bits.push(<span key="ch">#{meta.channel}</span>);
   if (d) bits.push(<span key="d">{d}</span>);
   if (meta.status === "failed") bits.push(<span key="f" className="share-warn">Incomplete</span>);
+  if (meta.missing) bits.push(<span key="m" className="share-warn">{missingText(meta.missing)}</span>);
   return (
     <>
       {bits.map((b, i) => (

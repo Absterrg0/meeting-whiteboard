@@ -16,7 +16,7 @@ describe("team vocabulary", () => {
     const text = readFileSync(DEFAULT_FILE, "utf8");
     const v = parseVocabularyFile(text);
     const terms = v.map((e) => e.term);
-    const people = ["Parv", "Gurneesh", "Brian"];
+    const people = ["Parv", "Gurneesh", "Yatharth", "Brian"];
     for (const t of [...people, "Knowy", "KnowIdea", "Kurama", "Kakashi", "MCP", "OpenClaw", "T3 Code", "Claude Code", "Codex", "Discord", "GitHub", "Vercel", "Linear"]) expect(terms).toContain(t);
     // People and products first: they must fit Whisper's hotword cap (about 300 characters).
     const first = terms.slice(0, 16);

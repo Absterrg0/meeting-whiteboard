@@ -11,15 +11,15 @@
 # them so they write the canonical name. VOCAB in .env adds terms in the same format,
 # separated by commas, ahead of this list.
 
-prompt: Parv, Gurneesh and Brian from KnowIdea talk about Knowy, the MCP server, Kurama and Kakashi.
+prompt: Parv, Gurneesh, Yatharth and Brian from KnowIdea talk about Knowy, the MCP server, Kurama and Kakashi.
 
 # People and products first. The local model gets about the first 300 characters of terms as
-# hotwords; Groq gets only the prompt line. Misheard forms are from the 2026-12-14 team call.
+# hotwords; Groq gets only the prompt line. Misheard forms are from the 2026-12-14 and 2026-12-15 calls.
 Knowy = KnowI (when it names Knowy, not KnowIdea) | Knowee | Knowydea | Novi | Noe | Nui | Noi | NOI | Nome | Numi | Nune | Noree | Nodee | Noe's | KnowE | Loni | Lelong | Nolim
 KnowIdea = KNOWIDEA | know idea | no idea (when it names the company) | knowidea
 Parv = Paul (when it names Parv) | Harp
 Gurneesh = Gurdish | Rajesh | Kournish | Garnish | Garniche | Garnis | Garnesh | Gernieft | Garnetian | Goldish | Gurnish | Kurnish | Ganesha | British (when it names Gurneesh)
-Brian
+Brian = Ryan (when it names Brian)
 Piyush
 Yatharth
 Simanta
@@ -31,7 +31,7 @@ Claude = Cloud (when it names Anthropic's model) | Cloddr | clod
 Saturn
 Modal
 Supabase
-Granola
+Granola = Ghanola | Granolla
 Hermes
 use case = news case | new space (when it means a use case)
 Llama = Laya | Laya MLX
@@ -49,3 +49,8 @@ pull request
 Whisper
 TypeScript
 API
+knowidea.dev = noidea.dev | no idea dot dev
+CAC = KAK | Kaka | cack (customer acquisition cost)
+LTV = LTB (lifetime value)
+Excalidraw = Excalibur (when it names the whiteboard)
+McKinsey = McKenzie (when it names the consultancy)

@@ -176,6 +176,7 @@ export function publicFiles(kind: PublishKind, src: PublishSource, info: Publish
     speakers,
     model: { doc: state ? info.docModel : null, transcription: info.asrModel },
     docNote: kind === "final" && !state ? (m.outputs?.docNote ?? (lines.length ? "no doc was written" : "nothing was said")) : null,
+    missing: kind === "final" && m.final?.missing ? { speechSec: m.final.missing.speechSec, fromSec: m.final.missing.fromSec, toSec: m.final.missing.toSec } : null,
     lines: lines.length,
     files: { doc: !!doc, state: !!state, events: events.length > 0, diagram: !!diagram?.trim(), transcript: kind === "final", summary: !!summaryMd },
     usage: total

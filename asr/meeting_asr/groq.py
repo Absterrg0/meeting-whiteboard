@@ -334,6 +334,23 @@ def _owner(layout: Sequence[Part], t: float) -> int:
     return best
 
 
+def _word_owner(layout: Sequence[Part], w: dict) -> int:
+    """The part a word belongs to. Inside a part, the part. In the silence between two parts,
+    the next speaker, unless the word began in the previous speaker's audio: Whisper often starts
+    a speaker's first word early, in the silence, and going by the nearest part gave it to the
+    previous speaker (the 2026-12-15 call: "let" / "me send this to you", four times)."""
+    s, e = float(w["start"]), float(w["end"])
+    mid = (s + e) / 2
+    for i, p in enumerate(layout):
+        if p.c0 <= mid <= p.c1:
+            return i
+    for i in range(len(layout) - 1):
+        a, b = layout[i], layout[i + 1]
+        if a.c1 < mid < b.c0:
+            return i if s < a.c1 - 0.1 else i + 1
+    return _owner(layout, mid)
+
+
 def split_words(body: dict, layout: Sequence[Part]) -> Dict[str, str]:
     """Each part's text from a verbose_json reply. A segment whose words all fall in one part
     keeps its own text (with punctuation); a segment that runs across a gap is split by its
@@ -356,7 +373,7 @@ def split_words(body: dict, layout: Sequence[Part]) -> Dict[str, str]:
         if not text:
             continue
         inside = seg_words.get(i, [])
-        owners = [_owner(layout, (float(w["start"]) + float(w["end"])) / 2) for w in inside]
+        owners = [_word_owner(layout, w) for w in inside]
         if len(set(owners)) <= 1:
             k = owners[0] if owners else _owner(layout, (s0 + s1) / 2)
             texts.setdefault(k, []).append(text)

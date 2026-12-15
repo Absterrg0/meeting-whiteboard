@@ -28,7 +28,7 @@ import type { PublicLive } from "./publicTypes.js";
 import { knownSpeakers, withOwnerIds } from "./owners.js";
 import { MANIFEST, safeRelPath, type MeetingSink, type SinkFile } from "./sink.js";
 import type { VoiceSource } from "./source.js";
-import { USAGE_ROLES, type DocMode, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type UsageRole } from "./types.js";
+import { USAGE_ROLES, type DocMode, type AudioIndexEntry, type LiveLine, type MeetingManifest, type MeetingOutputs, type MeetingStatus, type MeetingUsage, type MissingSpeech, type UsageRole } from "./types.js";
 
 export interface MeetingConfig {
   checkpointMs: number;
@@ -845,7 +845,12 @@ export class Meeting {
       await liveDone;
       const merged = this.mergeFinal(finalLines, covered);
       if (asrError && !merged.length) throw new Error(`${asrError}, and there are no live lines to fall back on`);
-      Object.assign(this.manifest.final!, { source: asrError ? "live" : gaps ? "gaps" : "final", asrError, retranscribed: asrError ? 0 : sent });
+      Object.assign(this.manifest.final!, {
+        source: asrError ? "live" : gaps ? "gaps" : "final",
+        asrError,
+        retranscribed: asrError ? 0 : sent,
+        missing: asrError ? missingSpeech(this.finalTracks(true)) : null,
+      });
       const dir = join(this.dir, "final");
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, "transcript.jsonl"), merged.map((l) => JSON.stringify(l)).join("\n") + (merged.length ? "\n" : ""));
@@ -1137,3 +1142,16 @@ export async function defaultRebuild(utterances: Utterance[], dir: string, title
 }
 
 export { BYTES_PER_SEC };
+
+/** What the transcript lacks when the final pass failed: the utterances with no line. */
+export function missingSpeech(tracks: FinalTrack[]): MissingSpeech | null {
+  const all = tracks.flatMap((t) => t.utterances);
+  if (!all.length) return null;
+  return {
+    utterances: all.length,
+    // 16 kHz 16-bit mono
+    speechSec: Math.round(all.reduce((n, u) => n + u.bytes, 0) / 32000),
+    fromSec: Math.round(Math.min(...all.map((u) => u.start))),
+    toSec: Math.round(Math.max(...all.map((u) => u.start + u.bytes / 32000))),
+  };
+}

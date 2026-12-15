@@ -18,7 +18,8 @@ ASR_BACKEND=groq sends the audio to Groq instead (meeting_asr.backend): GROQ_API
 GROQ_API_KEY_2, ... for more Groq accounts, each with its own free budget),
 ASR_GROQ_MODELS (turbo,large-v3), ASR_GROQ_LANGUAGE (en), ASR_GROQ_LEDGER (the budget file),
 ASR_GROQ_MAX_WAIT (s a request may wait for the budget), ASR_GROQ_STRETCH (clip wait by budget
-left), ASR_FALLBACK (local: the local model, loaded when Groq cannot take a request; none).
+left), ASR_FALLBACK (local: the local model, loaded when Groq cannot take a request; final: the
+local model for the pass after the call only; none).
 """
 from __future__ import annotations
 
@@ -234,6 +235,7 @@ def build_engine(env) -> object:
     from .backend import GroqEngine, parse_stretch
     from .groq import GroqClient, RateLedger
 
+    fallback_mode = env.get("ASR_FALLBACK", "local").strip().lower()
     data = env.get("ASR_DATA_ROOT") or os.path.join(os.path.expanduser("~"), ".cache", "meeting_asr")
     engine = GroqEngine(
         groq_clients(env, env.get("ASR_GROQ_LEDGER") or os.path.join(data, "groq-ledger.json")),
@@ -241,7 +243,8 @@ def build_engine(env) -> object:
         models=[m.strip() for m in env.get("ASR_GROQ_MODELS", "turbo,large-v3").split(",") if m.strip()],
         language=env.get("ASR_GROQ_LANGUAGE", "en").strip() or None,
         languages=[l.strip() for l in env.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
-        fallback=local if env.get("ASR_FALLBACK", "local").strip().lower() == "local" else None,
+        fallback=local if fallback_mode in ("local", "final") else None,
+        live_fallback=fallback_mode == "local",
         max_wait=float(env.get("ASR_GROQ_MAX_WAIT", "15")),
         stretch=parse_stretch(env.get("ASR_GROQ_STRETCH", "0.5:1,0.25:1.5,0:2")),
     )
