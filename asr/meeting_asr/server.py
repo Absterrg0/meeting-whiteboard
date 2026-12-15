@@ -17,7 +17,8 @@ ASR_COMPUTE_TYPE, ASR_LANGUAGES, ASR_VOCAB_FILE, ASR_HOST, ASR_PORT, ASR_TOKEN.
 ASR_BACKEND=groq sends the audio to Groq instead (meeting_asr.backend): GROQ_API_KEY (and
 GROQ_API_KEY_2, ... for more Groq accounts, each with its own free budget),
 ASR_GROQ_MODELS (turbo,large-v3), ASR_GROQ_LANGUAGE (en), ASR_GROQ_LEDGER (the budget file),
-ASR_GROQ_MAX_WAIT (s a request may wait for the budget), ASR_GROQ_STRETCH (clip wait by budget
+ASR_GROQ_MAX_REQUEST_SEC (most audio in one live request, 150), ASR_GROQ_FINAL_CHUNK_SEC (audio per
+request after the call, 600), ASR_GROQ_MAX_WAIT (s a request may wait for the budget), ASR_GROQ_STRETCH (clip wait by budget
 left), ASR_FALLBACK (local: the local model, loaded when Groq cannot take a request; final: the
 local model for the pass after the call only; none).
 """
@@ -245,6 +246,8 @@ def build_engine(env) -> object:
         languages=[l.strip() for l in env.get("ASR_LANGUAGES", "en,hi").split(",") if l.strip()],
         fallback=local if fallback_mode in ("local", "final") else None,
         live_fallback=fallback_mode == "local",
+        max_request_sec=float(env.get("ASR_GROQ_MAX_REQUEST_SEC", "150")),
+        final_chunk_sec=float(env.get("ASR_GROQ_FINAL_CHUNK_SEC", "600")),
         max_wait=float(env.get("ASR_GROQ_MAX_WAIT", "15")),
         stretch=parse_stretch(env.get("ASR_GROQ_STRETCH", "0.5:1,0.25:1.5,0:2")),
     )

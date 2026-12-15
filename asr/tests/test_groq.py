@@ -42,7 +42,7 @@ def ledger(tmp_path, clock, **kw):
 
 def test_requests_are_spaced_and_counted(tmp_path):
     c = Clock()
-    lg = ledger(tmp_path, c, margin=0.0)
+    lg = ledger(tmp_path, c, margin=0.0, limits={"rpd": 2000})
     assert lg.reserve("turbo", 10, max_wait=60, sleep=c.sleep) == 0
     # the next one waits for the 3.1 s spacing
     assert lg.reserve("turbo", 10, max_wait=60, sleep=c.sleep) == pytest.approx(3.1)
@@ -78,7 +78,7 @@ def test_sync_from_headers_and_from_a_429(tmp_path):
     c = Clock()
     lg = ledger(tmp_path, c)
     lg.reserve("turbo", 10, max_wait=10, sleep=c.sleep)
-    lg.sync("turbo", {"X-RateLimit-Remaining-Requests": "723"})
+    lg.sync("turbo", {"X-RateLimit-Limit-Requests": "2000", "X-RateLimit-Remaining-Requests": "723"})
     assert lg.usage()["turbo"]["rpd"] == pytest.approx(723)
     msg = "Rate limit reached for model `whisper-large-v3-turbo` ... on audio seconds per day (ASD): Limit 28800, Used 28750, Requested 12."
     lg.sync("turbo", {}, msg)
@@ -88,7 +88,7 @@ def test_sync_from_headers_and_from_a_429(tmp_path):
 
 def test_level_and_stretch(tmp_path):
     c = Clock()
-    lg = ledger(tmp_path, c)
+    lg = ledger(tmp_path, c, limits={"rpd": 2000})
     eng = GroqEngine(GroqClient(lg, key="k"), models=["turbo", "large-v3"], stretch=parse_stretch("0.5:1,0.25:1.5,0:2"))
     assert eng.budget() == {"level": 1.0, "stretch": 1.0}
     lg.sync("turbo", {"x-ratelimit-remaining-requests": "100"})
@@ -98,6 +98,26 @@ def test_level_and_stretch(tmp_path):
     lg.sync("large-v3", {"x-ratelimit-remaining-requests": "500"})
     assert eng.stretch() == 2.0
     assert parse_stretch("") == [(0.0, 1.0)]
+
+
+def test_the_daily_request_limit_comes_from_groq(tmp_path):
+    # 15 December 2026: the free tier allowed 100 requests a day, not the 2,000 measured on 7
+    # December. The ledger assumed 2,000, so it saw plenty left and never slowed the clips.
+    c = Clock()
+    lg = ledger(tmp_path, c, margin=0.0, limits={"rpd": 2000})
+    lg.sync("turbo", {"x-ratelimit-limit-requests": "100", "x-ratelimit-remaining-requests": "24"})
+    assert lg.usage()["turbo"] == {"rpd": 24.0, "ash": 7200.0, "asd": 28800.0, "rpd_limit": 100.0}
+    assert lg.level("turbo") == pytest.approx(0.24)
+    # it refills at 100 a day (one every 864 s) and never past the limit
+    c.t += 864
+    assert lg.usage()["turbo"]["rpd"] == pytest.approx(25)
+    c.t += 86400 * 2
+    assert lg.usage()["turbo"]["rpd"] == pytest.approx(100)
+    # with no header yet, the default is the low limit
+    assert RateLedger(str(tmp_path / "fresh.json"), clock=c).usage() == {}
+    fresh = RateLedger(str(tmp_path / "fresh.json"), clock=c)
+    fresh.reserve("turbo", 10, max_wait=0, sleep=c.sleep)
+    assert fresh.usage()["turbo"]["rpd_limit"] == 100
 
 
 # ---------- several speakers in one request ----------
@@ -159,11 +179,11 @@ def test_a_first_word_timed_early_into_the_gap_stays_with_its_speaker():
     assert split_words(body, layout)["a"] == "Yep, makes sense."
 
 
-def test_groups_cap_each_request_at_30_seconds():
-    g = _groups([("a", [tone(12)]), ("b", [tone(12)]), ("c", [tone(10)])])
+def test_groups_cap_each_request_at_max_sec():
+    g = _groups([("a", [tone(12)]), ("b", [tone(12)]), ("c", [tone(10)])], 30.0)
     assert [[k for k, _ in grp] for grp in g] == [["a", "b"], ["c"]]
     # one speaker with 40 s is cut into two requests
-    g = _groups([("a", [tone(20), tone(20)])])
+    g = _groups([("a", [tone(20), tone(20)])], 30.0)
     assert len(g) == 2 and all(len(grp) == 1 for grp in g)
 
 
@@ -224,7 +244,7 @@ def client(tmp_path, script, clock=None):
 
 
 def test_client_sends_the_settings_and_syncs_the_budget(tmp_path):
-    cl, fake, c = client(tmp_path, [(200, {"text": "hi", "language": "english"}, {"x-ratelimit-remaining-requests": "1500"})])
+    cl, fake, c = client(tmp_path, [(200, {"text": "hi", "language": "english"}, {"x-ratelimit-limit-requests": "2000", "x-ratelimit-remaining-requests": "1500"})])
     r = cl.transcribe(tone(3), "turbo", "en", "the prompt", words=True, max_wait=0)
     assert r.body["text"] == "hi" and r.billed_sec == 10.0 and r.model == "turbo"
     body = fake.requests[0].data
@@ -472,3 +492,104 @@ def test_bad_key_does_not_hide_working_account(tmp_path):
     eng.client.transcribe = rejected
     eng.clients = [eng.client, FakeClient(tmp_path, exhausted=set())]
     assert eng.send(tone(1), None)[1] == "turbo"
+
+
+# ---------- the pass after the call: minutes per request ----------
+
+
+class ScriptClient(FakeClient):
+    """Answers every request with `reply(audio_sec)`."""
+
+    def __init__(self, tmp_path, reply, exhausted=()):
+        super().__init__(tmp_path, exhausted)
+        self.reply = reply
+
+    def transcribe(self, audio, model, language, prompt, words=False, max_wait=15.0):
+        self.calls.append((model, round(audio.size / SAMPLE_RATE, 1), prompt, words))
+        if model in self.exhausted:
+            raise BudgetExhausted(model)
+        from meeting_asr.groq import Reply
+
+        return Reply(self.reply(audio.size / SAMPLE_RATE), model, 10.0, 0.3, 0.0, {})
+
+
+def seg(s, e, text):
+    return {"start": s, "end": e, "text": " " + text}
+
+
+def word(s, e, w):
+    return {"word": w, "start": s, "end": e}
+
+
+def track_engine(tmp_path, reply, final_chunk_sec=600.0, exhausted=(), local=None):
+    eng = GroqEngine(ScriptClient(tmp_path, reply, exhausted), models=["turbo", "large-v3"], fallback=(lambda: local) if local else None, live_fallback=False, final_chunk_sec=final_chunk_sec)
+    eng.vad = lambda audio, vad: [(0, audio.size)]
+    return eng
+
+
+def test_the_pass_after_the_call_sends_minutes_in_one_request_and_maps_words_back(tmp_path):
+    # three utterances of one speaker, minutes apart in the call, joined with 0.3 s gaps:
+    # request seconds [0, 2], [2.3, 3.8], [4.1, 7.1]
+    utts = [(10.0, tone(2)), (50.0, tone(1.5)), (900.0, tone(3))]
+    reply = lambda sec: {
+        "language": "english",
+        "segments": [seg(0.1, 1.9, "Hello there."), seg(2.4, 4.6, "Second one. Third,"), seg(4.6, 7.0, "a longer one.")],
+        "words": [word(0.1, 0.8, "Hello"), word(0.9, 1.9, "there."), word(2.4, 3.0, "Second"), word(3.1, 3.7, "one."), word(4.2, 4.6, "Third,"), word(4.6, 5.5, "a"), word(5.6, 6.2, "longer"), word(6.3, 7.0, "one.")],
+    }
+    eng = track_engine(tmp_path, reply)
+    progress = []
+    lines = eng.transcribe_track(utts, on_progress=progress.append)
+    assert len(eng.client.calls) == 1 and eng.client.calls[0][1] == pytest.approx(7.1) and eng.client.calls[0][3] is True
+    assert [(l["utt"], l["text"]) for l in lines] == [(0, "Hello there."), (1, "Second one."), (2, "Third, a longer one.")]
+    assert (lines[0]["start"], lines[0]["end"]) == (10.1, 11.9)
+    assert lines[1]["start"] == pytest.approx(50.1) and lines[2]["start"] == pytest.approx(900.1) and lines[2]["end"] == pytest.approx(902.9)
+    assert progress == [1.0]
+
+
+def test_long_tracks_are_cut_at_final_chunk_sec(tmp_path):
+    utts = [(0.0, tone(4)), (100.0, tone(4)), (200.0, tone(4))]
+    # one segment over the whole request, one word a second
+    reply = lambda sec: {"language": "english", "segments": [seg(0.0, sec, "words")], "words": [word(t + 0.1, t + 0.9, "w") for t in range(int(sec))]}
+    eng = track_engine(tmp_path, reply, final_chunk_sec=9.0)
+    lines = eng.transcribe_track(utts)
+    assert [c[1] for c in eng.client.calls] == [8.3, 4.0]
+    assert [l["utt"] for l in lines] == [0, 1, 2]
+    # a segment across two utterances is split by its words; one inside a single utterance keeps its text
+    assert [l["text"] for l in lines] == ["w w w w", "w w w w", "words"]
+
+
+def test_a_chunk_groq_cannot_take_goes_to_the_local_model_span_by_span(tmp_path):
+    class LocalTrack(FakeLocal):
+        def transcribe_track(self, utterances, preset=None, on_progress=None, run=None):
+            self.calls += 1
+            return [{"utt": i, "start": s, "end": s + a.size / SAMPLE_RATE, "text": f"local {a.size / SAMPLE_RATE:.1f} s", "language": "hi"} for i, (s, a) in enumerate(utterances)]
+
+    local = LocalTrack()
+    eng = track_engine(tmp_path, lambda sec: {}, exhausted={"turbo", "large-v3"}, local=local)
+    lines = eng.transcribe_track([(10.0, tone(2)), (50.0, tone(1.5))])
+    assert local.calls == 1 and eng.stats["fallbacks"] == 1
+    assert [(l["utt"], l["text"], l["start"]) for l in lines] == [(0, "local 2.0 s", 10.0), (1, "local 1.5 s", 50.0)]
+    # with no local model, the pass fails and Node keeps the live lines
+    eng = track_engine(tmp_path / "n", lambda sec: {}, exhausted={"turbo", "large-v3"})
+    with pytest.raises(BudgetExhausted):
+        eng.transcribe_track([(10.0, tone(2))])
+
+
+def test_live_requests_hold_up_to_max_request_sec(tmp_path):
+    speech = [("a", [tone(60), tone(50)]), ("b", [tone(30)])]
+    # the default 150 s: both speakers in one request
+    assert len(_groups(speech)) == 1
+    # the old 30 s windows would have needed five requests
+    assert len(_groups(speech, 30.0)) == 5
+
+
+def test_an_utterances_first_word_timed_into_the_gap_stays_with_it(tmp_path):
+    # request seconds: utterance 0 [0, 2], gap, utterance 1 [2.3, 4.3]
+    utts = [(10.0, tone(2)), (50.0, tone(2))]
+    reply = lambda sec: {
+        "language": "english",
+        "segments": [seg(0.1, 4.2, "Twenty five. These are people.")],
+        "words": [word(0.1, 0.7, "Twenty"), word(0.8, 1.95, "five."), word(2.0, 2.2, "These"), word(2.5, 2.9, "are"), word(3.0, 4.2, "people.")],
+    }
+    lines = track_engine(tmp_path, reply).transcribe_track(utts)
+    assert [l["text"] for l in lines] == ["Twenty five.", "These are people."]

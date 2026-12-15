@@ -110,9 +110,10 @@ describe("clip batcher", () => {
       mode: "speaker",
       waitSec: 15,
       pauseSec: null,
-      maxSec: 28,
-      hardSec: 28,
+      maxSec: 40,
+      hardSec: 40,
     });
+    expect(clipPolicyFromEnv({ LIVE_CLIP: "pack", LIVE_CLIP_MAX_SECONDS: "9000" })).toMatchObject({ maxSec: 600, hardSec: 600 });
   });
 });
 
